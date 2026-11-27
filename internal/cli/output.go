@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+
+	"github.com/p3bot/p3bot/internal/config"
 )
 
 // helpResult is the help text, as written or under "help" in the envelope.
@@ -21,7 +23,7 @@ type versionResult struct {
 }
 
 func (v versionResult) RenderText(w io.Writer) error {
-	_, err := fmt.Fprintf(w, "%s version %s\n", name, v.Version)
+	_, err := fmt.Fprintf(w, "%s version %s\n", config.Name, v.Version)
 	return err
 }
 

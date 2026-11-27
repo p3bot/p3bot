@@ -35,9 +35,6 @@ and ~/Library/Application Support/p3bot/config on macOS, or
 $XDG_CONFIG_HOME/p3bot when that is set. It accepts bin_dir (absolute or ~/
 path) and version_cache_ttl (such as 1h).`
 
-// name is the CLI name clikit derives P3BOT_DEBUG and P3BOT_NO_INPUT from.
-const name = "p3bot"
-
 // skipConfig marks a command that must work with a broken configuration.
 const skipConfig = "p3bot.skip-config"
 
@@ -76,7 +73,7 @@ func newApp(sys system) *app {
 // logger from them. On a detection error the modes still carry the json,
 // quiet, and decoration settings, so the caller can render that error.
 func (a *app) configure(f globalFlags) error {
-	m, err := mode.Detect(name, f.modeFlags(), a.sys.modeEnv())
+	m, err := mode.Detect(config.Name, f.modeFlags(), a.sys.modeEnv())
 	a.modes = m
 	a.out = output.New(a.stdout, a.sys.stderr, m)
 	if m.Debug() {
@@ -108,7 +105,7 @@ func (a *app) rawFlags(args []string) globalFlags {
 
 func (a *app) newRoot() *cobra.Command {
 	root := &cobra.Command{
-		Use:               name,
+		Use:               config.Name,
 		Short:             "Manage the p3bot tools",
 		Long:              rootLong,
 		Version:           a.sys.version.Version,

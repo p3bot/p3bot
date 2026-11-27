@@ -21,7 +21,9 @@ import (
 	"github.com/p3bot/x/clikit/xdg"
 )
 
-const name = "p3bot"
+// Name is the CLI name: it names the directory tiers and, through clikit,
+// the P3BOT_* environment variables.
+const Name = "p3bot"
 
 // BinDirEnv overrides the bin dir ahead of config.cue. Empty counts as unset.
 const BinDirEnv = "P3BOT_BIN_DIR"
@@ -121,9 +123,10 @@ func (r *resolver) tierDir(get func() (string, error)) string {
 	return dir
 }
 
-// binDir validates a bin dir value: an absolute path, or one starting with
-// ~/ that expands against the home directory.
-func (r *resolver) binDir(value, source, fix string) string {
+// binDir validates a bin dir value from source: an absolute path, or one
+// starting with ~/ that expands against the home directory. setting names
+// what the user edits to change it.
+func (r *resolver) binDir(value, source, setting string) string {
 	switch {
 	case filepath.IsAbs(value):
 		return filepath.Clean(value)
@@ -131,11 +134,16 @@ func (r *resolver) binDir(value, source, fix string) string {
 		home, err := r.homeDir()
 		if err != nil {
 			r.fail(fmt.Sprintf("cannot expand bin dir %q from %s: %v", value, source, err),
-				"set HOME to your home directory, or "+fix)
+				"set HOME to your home directory, or set "+setting+" to an absolute path")
 			return ""
 		}
 		return filepath.Join(home, value[2:])
 	default:
+		fix := "set " + setting + " to an absolute path or a ~/ path"
+		if source == BinDirEnv {
+			// Unset, the bin dir comes from config.cue or the default.
+			fix += ", or unset it"
+		}
 		r.fail(fmt.Sprintf("bin dir %q from %s is not an absolute path or a ~/ path", value, source), fix)
 		return ""
 	}
@@ -144,7 +152,7 @@ func (r *resolver) binDir(value, source, fix string) string {
 // Resolve returns the configuration for env. Every problem found is reported
 // in one CONFIG_INVALID error. A missing config.cue is not a problem.
 func Resolve(env xdg.Env) (Config, error) {
-	dirs, err := xdg.New(name, env)
+	dirs, err := xdg.New(Name, env)
 	if err != nil {
 		return Config{}, err
 	}
@@ -168,12 +176,12 @@ func Resolve(env xdg.Env) (Config, error) {
 	// or not regardless of the environment it is read in.
 	var fileBin string
 	if file.BinDir != nil {
-		fileBin = r.binDir(*file.BinDir, c.File, "set bin_dir in "+c.File+" to an absolute path or a ~/ path")
+		fileBin = r.binDir(*file.BinDir, c.File, "bin_dir in "+c.File)
 	}
 	switch v := r.getenv(BinDirEnv); {
 	case v != "":
 		c.BinSource = SourceEnv
-		c.Dirs.Bin = r.binDir(v, BinDirEnv, "set "+BinDirEnv+" to an absolute path or a ~/ path, or unset it")
+		c.Dirs.Bin = r.binDir(v, BinDirEnv, BinDirEnv)
 	case file.BinDir != nil:
 		c.BinSource = c.File
 		c.Dirs.Bin = fileBin

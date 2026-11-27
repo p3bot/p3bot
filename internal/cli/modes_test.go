@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"syscall"
@@ -151,4 +152,22 @@ func hasLine(text, want string) bool {
 		}
 	}
 	return false
+}
+
+// Help outranks --version, as in Cobra, so only the help is written.
+func TestHelpOutranksVersion(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"--version", "--help"}, {"--help", "--version"}} {
+		r := runCLI(t, args...)
+		if r.exit != 0 || !strings.Contains(r.stdout, "Usage:") || strings.Contains(r.stdout, "p3bot version") {
+			t.Errorf("%v: exit %d stdout %q, want help alone", args, r.exit, r.stdout)
+		}
+		r = runCLI(t, append(args, "--json")...)
+		env := decodeOne(t, r.stdout)
+		var data map[string]string
+		if err := json.Unmarshal(env.Data, &data); err != nil || r.exit != 0 || env.Status != "ok" ||
+			len(data) != 1 || !strings.Contains(data["help"], "Usage:") {
+			t.Errorf("%v --json: exit %d %s, want the help envelope alone", args, r.exit, r.stdout)
+		}
+	}
 }

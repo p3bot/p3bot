@@ -268,6 +268,27 @@ func TestResolveHome(t *testing.T) {
 	all[BinDirEnv] = "~/b"
 	_, err := Resolve(envOf("linux", all))
 	requireConfigInvalid(t, err, `"~/b"`, BinDirEnv, "HOME")
+	if fix, want := fault.Payload(err).Fix, "set HOME to your home directory, or set "+BinDirEnv+" to an absolute path"; fix != want {
+		t.Errorf("fix = %q, want %q", fix, want)
+	}
+
+	delete(all, BinDirEnv)
+	writeConfig(t, all["XDG_CONFIG_HOME"], `bin_dir: "~/b"`)
+	_, err = Resolve(envOf("linux", all))
+	file := filepath.Join(all["XDG_CONFIG_HOME"], "p3bot", "config.cue")
+	requireConfigInvalid(t, err, `"~/b"`, file, "HOME")
+	if fix, want := fault.Payload(err).Fix, "set HOME to your home directory, or set bin_dir in "+file+" to an absolute path"; fix != want {
+		t.Errorf("fix = %q, want %q", fix, want)
+	}
+}
+
+func TestResolveInvalidBinDirFix(t *testing.T) {
+	t.Parallel()
+	_, err := Resolve(envOf("linux", map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": t.TempDir(), BinDirEnv: "rel"}))
+	requireConfigInvalid(t, err, `"rel"`, BinDirEnv)
+	if fix, want := fault.Payload(err).Fix, "set "+BinDirEnv+" to an absolute path or a ~/ path, or unset it"; fix != want {
+		t.Errorf("fix = %q, want %q", fix, want)
+	}
 }
 
 // Each problem is reported once, however many lookups hit it.

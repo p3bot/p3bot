@@ -9,109 +9,72 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
-	"runtime"
-	"runtime/debug"
-	"sync/atomic"
-	"syscall"
 
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/mode"
+	"github.com/p3bot/x/clikit/version"
+	"github.com/p3bot/x/clikit/xdg"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
-
-	"github.com/p3bot/p3bot/internal/fault"
 )
 
-// system is the process environment a run sees, captured once at the edge so
-// tests can supply their own.
+// system is the process state a run sees, captured once at the edge so tests
+// can supply their own. The mode and directory environments both derive from
+// it, so they read the same variables.
 type system struct {
 	stdout    io.Writer
 	stderr    io.Writer
+	lookupEnv func(string) (string, bool)
+	stdinTTY  bool
+	stdoutTTY bool
 	stderrTTY bool
-	getenv    func(string) string
+	homeDir   func() (string, error)
 	goos      string
-	version   string
+	version   version.Info
 }
 
 func osSystem() system {
+	m, d := mode.ProcessEnv(), xdg.ProcessEnv()
 	return system{
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
-		stderrTTY: term.IsTerminal(int(os.Stderr.Fd())),
-		getenv:    os.Getenv,
-		goos:      runtime.GOOS,
-		version:   buildVersion(debug.ReadBuildInfo),
+		lookupEnv: m.LookupEnv,
+		stdinTTY:  m.StdinTerminal,
+		stdoutTTY: m.StdoutTerminal,
+		stderrTTY: m.StderrTerminal,
+		homeDir:   d.HomeDir,
+		goos:      d.GOOS,
+		version:   version.Resolve(""),
 	}
 }
 
-// buildVersion reports the main module version Go recorded in the binary,
-// because go install sets no linker flags.
-func buildVersion(read func() (*debug.BuildInfo, bool)) string {
-	info, ok := read()
-	if !ok || info == nil || info.Main.Version == "" {
-		return "(unknown)"
+func (s system) getenv(key string) string {
+	if s.lookupEnv == nil {
+		return ""
 	}
-	return info.Main.Version
+	v, _ := s.lookupEnv(key)
+	return v
 }
 
-// InterruptedError reports that a signal ended the run.
-type InterruptedError struct {
-	Signal syscall.Signal
-}
-
-func (e *InterruptedError) Error() string { return "interrupted by " + e.Signal.String() }
-
-// Execute runs p3bot with args. Every error it returns has already been
-// rendered, except an *InterruptedError.
-func Execute(args []string) error {
-	return interruptible(func(ctx context.Context) error {
-		return run(ctx, args, osSystem())
-	})
-}
-
-// interruptible runs work with a context cancelled by SIGINT or SIGTERM, and
-// reports the signal in place of work's result when one arrived.
-func interruptible(work func(context.Context) error) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-	var caught atomic.Int32
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case sig := <-sigCh:
-			caught.Store(int32(sig.(syscall.Signal)))
-			// A second signal now takes the default action and ends the process.
-			signal.Stop(sigCh)
-			cancel()
-		case <-done:
-		}
-	}()
-
-	err := work(ctx)
-	if s := caught.Load(); s != 0 {
-		return &InterruptedError{Signal: syscall.Signal(s)}
+func (s system) modeEnv() mode.Env {
+	return mode.Env{
+		LookupEnv:      s.lookupEnv,
+		StdinTerminal:  s.stdinTTY,
+		StdoutTerminal: s.stdoutTTY,
+		StderrTerminal: s.stderrTTY,
 	}
-	return err
 }
 
-// ExitCode maps an error returned by Execute to the process exit code: 0 for
-// nil, 128+signum for an interrupt, otherwise the fault code's exit.
-func ExitCode(err error) int {
-	if err == nil {
-		return fault.ExitOK
-	}
-	if ie, ok := errors.AsType[*InterruptedError](err); ok {
-		return 128 + int(ie.Signal)
-	}
-	return fault.From(err).Exit()
+func (s system) xdgEnv() xdg.Env {
+	return xdg.Env{Getenv: s.getenv, HomeDir: s.homeDir, GOOS: s.goos}
 }
 
-// run executes one invocation and renders any error it ends with, so every
-// failure reaches the caller as text on stderr or one envelope on stdout.
+// Execute runs p3bot with the process arguments under ctx. Every error it
+// returns has been rendered and carries its exit code, except one caused by
+// ctx's cancellation, which renders nothing.
+func Execute(ctx context.Context) error {
+	return run(ctx, os.Args[1:], osSystem())
+}
+
 func run(ctx context.Context, args []string, sys system) error {
 	a := newApp(sys)
 	return a.execute(ctx, a.newRoot(), args)
@@ -119,12 +82,12 @@ func run(ctx context.Context, args []string, sys system) error {
 
 func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) error {
 	root.SetArgs(args)
-	root.SetOut(a.sys.stdout)
+	root.SetOut(a.stdout)
 	root.SetErr(a.sys.stderr)
-	// Parsing can fail before flags are read, so decide --debug and --json from
-	// the raw arguments until setup replaces them with the parsed values.
-	a.setDebug(flagRequested(args, "debug"))
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
+	if err == nil && versionRequested(cmd) {
+		err = a.output().Data(versionResult{Version: cmd.Version})
+	}
 	if err == nil && a.stdout.err != nil {
 		err = fmt.Errorf("writing to stdout: %w", a.stdout.err)
 	}
@@ -134,12 +97,32 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 	if ctx.Err() != nil {
 		return err
 	}
-	fe := fault.From(err)
+	var coded fault.Coder
 	if u, ok := errors.AsType[*usageError](err); ok {
-		a.flags.json = a.flags.json || flagRequested(args, "json")
-		fe = fault.New(fault.InvalidArgument, u.Error(), u.cmd+" --help").WithCause(u)
+		// Parsing stopped early, so the raw arguments decide the modes, and a
+		// usage error outranks any mode error.
+		_ = a.configure(a.rawFlags(args))
+		err = fault.New(fault.CodeInvalidArgument, u.Error(), u.cmd+" --help").WithCause(u)
+	} else if !errors.As(err, &coded) {
+		msg := err.Error()
+		if msg == "" {
+			msg = fmt.Sprintf("unclassified failure (%T)", err)
+		}
+		err = fault.New(fault.CodeUnknown, msg, "rerun with --debug for details").WithCause(err)
 	}
-	a.log.Debug("command failed", "code", fe.Code(), "exit", fe.Exit(), "error", err)
-	a.renderError(fe)
-	return fe
+	out := a.output()
+	p := fault.Payload(err)
+	a.log.Debug("command failed", "code", p.Code, "exit", p.Exit(), "error", err)
+	return out.Err(err)
+}
+
+// versionRequested reports whether Cobra handled --version for cmd. Help
+// outranks it, as in Cobra, and Cobra's own version template prints nothing.
+func versionRequested(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.Flags().Lookup("version") == nil {
+		return false
+	}
+	help, _ := cmd.Flags().GetBool("help")
+	v, _ := cmd.Flags().GetBool("version")
+	return v && !help
 }

@@ -12,7 +12,7 @@ linters:
     - unparam
   settings:
     exhaustive:
-      # A default case does not count, so Code.Exit must name every code.
+      # A default case does not count, so a switch names every value.
       default-signifies-exhaustive: false
     errcheck:
       # Diagnostics on stderr have nowhere to report a failed write.

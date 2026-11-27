@@ -1,16 +1,17 @@
 package cli
 
 import (
-	"encoding/json"
 	"log/slog"
 	"strconv"
 	"strings"
 
+	"github.com/p3bot/x/clikit/duration"
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/mode"
+	"github.com/p3bot/x/clikit/output"
 	"github.com/spf13/cobra"
 
 	"github.com/p3bot/p3bot/internal/config"
-	"github.com/p3bot/p3bot/internal/duration"
-	"github.com/p3bot/p3bot/internal/fault"
 )
 
 const rootLong = `p3bot manages the p3bot command-line tools and reports problems with their
@@ -24,11 +25,18 @@ Results go to stdout; warnings, hints, and debug output go to stderr. With
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict,
 75 retry may help, 78 configuration, 130 interrupted.
 
+Environment: P3BOT_DEBUG=1 turns on --debug and P3BOT_NO_INPUT=1 turns on
+--no-input. Each accepts 1, 0, true, false, yes, or no; any other value is a
+configuration error.
+
 Configuration: P3BOT_BIN_DIR sets the install directory (default ~/.local/bin)
 ahead of bin_dir in config.cue. config.cue lives in ~/.config/p3bot on Linux
 and ~/Library/Application Support/p3bot/config on macOS, or
 $XDG_CONFIG_HOME/p3bot when that is set. It accepts bin_dir (absolute or ~/
 path) and version_cache_ttl (such as 1h).`
+
+// name is the CLI name clikit derives P3BOT_DEBUG and P3BOT_NO_INPUT from.
+const name = "p3bot"
 
 // skipConfig marks a command that must work with a broken configuration.
 const skipConfig = "p3bot.skip-config"
@@ -42,12 +50,18 @@ type globalFlags struct {
 	debug   bool
 }
 
+func (f globalFlags) modeFlags() mode.Flags {
+	return mode.Flags{Color: f.color, NoInput: f.noInput, JSON: f.json, Quiet: f.quiet, Debug: f.debug}
+}
+
 // app is the state of one invocation. A fresh app and command tree per run
 // keeps flag values from leaking between runs.
 type app struct {
 	sys    system
 	stdout *stickyWriter
 	flags  globalFlags
+	modes  mode.Modes
+	out    *output.Output
 	log    *slog.Logger
 	cfg    config.Config
 }
@@ -58,16 +72,46 @@ func newApp(sys system) *app {
 	return &app{sys: sys, stdout: out, log: slog.New(slog.DiscardHandler)}
 }
 
-func init() {
-	cobra.AddTemplateFunc("p3botVersion", versionText)
+// configure detects the run's modes from f and builds its one Output and
+// logger from them. On a detection error the modes still carry the json,
+// quiet, and decoration settings, so the caller can render that error.
+func (a *app) configure(f globalFlags) error {
+	m, err := mode.Detect(name, f.modeFlags(), a.sys.modeEnv())
+	a.modes = m
+	a.out = output.New(a.stdout, a.sys.stderr, m)
+	if m.Debug() {
+		a.log = slog.New(slog.NewTextHandler(a.sys.stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	} else {
+		a.log = slog.New(slog.DiscardHandler)
+	}
+	return err
+}
+
+// output returns the run's Output, configuring it from the parsed flags on
+// the paths Cobra takes before setup, where a mode error is dropped.
+func (a *app) output() *output.Output {
+	if a.out == nil {
+		_ = a.configure(a.flags)
+	}
+	return a.out
+}
+
+// rawFlags is the parsed flags with --json, --quiet, and --debug read from
+// the raw arguments, for a parse that failed before reaching them.
+func (a *app) rawFlags(args []string) globalFlags {
+	f := a.flags
+	f.json = flagRequested(args, "json")
+	f.quiet = flagRequested(args, "quiet")
+	f.debug = flagRequested(args, "debug")
+	return f
 }
 
 func (a *app) newRoot() *cobra.Command {
 	root := &cobra.Command{
-		Use:               "p3bot",
+		Use:               name,
 		Short:             "Manage the p3bot tools",
 		Long:              rootLong,
-		Version:           a.sys.version,
+		Version:           a.sys.version.Version,
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		Args:              usageArgs(cobra.NoArgs),
@@ -82,7 +126,7 @@ func (a *app) newRoot() *cobra.Command {
 	pf.BoolVar(&a.flags.json, "json", false, "Emit a JSON envelope on stdout")
 	pf.BoolVar(&a.flags.quiet, "quiet", false, "Drop warnings and hints from stderr")
 	pf.BoolVar(&a.flags.noInput, "no-input", false, "Never prompt (p3bot never prompts; accepted for consistency)")
-	pf.StringVar(&a.flags.color, "color", "auto", "Colour on stderr: auto, always, never")
+	pf.StringVar(&a.flags.color, "color", mode.ColorAuto, "Colour on stderr: auto, always, never")
 	pf.BoolVar(&a.flags.verbose, "verbose", false, "Add detail to stdout")
 	pf.BoolVar(&a.flags.debug, "debug", false, "Diagnostic logging on stderr")
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
@@ -91,51 +135,34 @@ func (a *app) newRoot() *cobra.Command {
 
 	defaultHelp := root.HelpFunc()
 	root.SetHelpFunc(func(c *cobra.Command, args []string) {
-		if !a.flags.json {
-			defaultHelp(c, args)
-			return
-		}
 		var b strings.Builder
 		prev := c.OutOrStdout()
 		c.SetOut(&b)
 		defaultHelp(c, args)
 		c.SetOut(prev)
 		// A failed write is kept by the sticky stdout and fails the run.
-		_ = a.writeEnvelope(okEnvelope(map[string]string{"help": b.String()}, nil))
+		_ = a.output().Data(helpResult{Help: b.String()})
 	})
-	root.SetVersionTemplate(`{{p3botVersion .}}`)
+	// execute renders --version through the run's Output once Cobra returns.
+	root.SetVersionTemplate(`{{""}}`)
 
 	root.AddCommand(a.newCompletionCmd())
 	return root
 }
 
-// versionText renders --version. Cobra prints it before any run hook, so it
-// reads --json from the parsed flags itself.
-func versionText(c *cobra.Command) string {
-	if j, _ := c.Flags().GetBool("json"); j {
-		data, _ := json.MarshalIndent(okEnvelope(map[string]string{"version": c.Version}, nil), "", "  ")
-		return string(data) + "\n"
-	}
-	return c.Name() + " version " + c.Version + "\n"
-}
-
-// setup validates the global flags and resolves configuration before any
-// command runs.
+// setup detects the modes and resolves configuration before any command
+// runs. An invalid --color fails every command; a malformed P3BOT_DEBUG or
+// P3BOT_NO_INPUT fails only those that resolve configuration.
 func (a *app) setup(cmd *cobra.Command, _ []string) error {
-	a.setDebug(a.flags.debug)
-	switch a.flags.color {
-	case "auto", "always", "never":
-	default:
-		return fault.New(fault.InvalidColor,
-			"--color must be one of: auto, always, never; got "+strconv.Quote(a.flags.color),
-			cmd.CommandPath()+" --color=auto",
-		).WithValidValues("auto", "always", "never")
+	err := a.configure(a.flags)
+	if err != nil && (needsConfig(cmd) || fault.Payload(err).Code == fault.CodeInvalidColor) {
+		return err
 	}
-	a.log.Debug("run", "command", cmd.CommandPath(), "version", a.sys.version, "goos", a.sys.goos)
+	a.log.Debug("run", "command", cmd.CommandPath(), "version", a.sys.version.Version, "revision", a.sys.version.Revision, "goos", a.sys.goos)
 	if !needsConfig(cmd) {
 		return nil
 	}
-	cfg, err := config.Resolve(config.Env{GOOS: a.sys.goos, Getenv: a.sys.getenv})
+	cfg, err := config.Resolve(a.sys.xdgEnv())
 	if err != nil {
 		return err
 	}
@@ -151,14 +178,6 @@ func (a *app) setup(cmd *cobra.Command, _ []string) error {
 		"version_cache_ttl", duration.Format(cfg.VersionCacheTTL),
 	)
 	return nil
-}
-
-func (a *app) setDebug(on bool) {
-	if on {
-		a.log = slog.New(slog.NewTextHandler(a.sys.stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	} else {
-		a.log = slog.New(slog.DiscardHandler)
-	}
 }
 
 func needsConfig(cmd *cobra.Command) bool {

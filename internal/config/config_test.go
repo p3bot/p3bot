@@ -8,11 +8,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/p3bot/p3bot/internal/fault"
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/xdg"
 )
 
-func envOf(goos string, vars map[string]string) Env {
-	return Env{GOOS: goos, Getenv: func(k string) string { return vars[k] }}
+// envOf returns an environment whose home directory is vars["HOME"], unknown
+// when that is empty, as os.UserHomeDir reports it.
+func envOf(goos string, vars map[string]string) xdg.Env {
+	return xdg.Env{
+		GOOS:   goos,
+		Getenv: func(k string) string { return vars[k] },
+		HomeDir: func() (string, error) {
+			if vars["HOME"] == "" {
+				return "", errors.New("$HOME is not defined")
+			}
+			return vars["HOME"], nil
+		},
+	}
 }
 
 func writeConfig(t *testing.T, configHome, src string) {
@@ -29,19 +41,19 @@ func writeConfig(t *testing.T, configHome, src string) {
 
 func requireConfigInvalid(t *testing.T, err error, contains ...string) {
 	t.Helper()
-	fe, ok := errors.AsType[*fault.Error](err)
-	if !ok {
+	if _, ok := errors.AsType[*fault.Error](err); !ok {
 		t.Fatalf("error = %v, want *fault.Error", err)
 	}
-	if fe.Code() != fault.ConfigInvalid || fe.Exit() != 78 {
-		t.Fatalf("code %s exit %d, want CONFIG_INVALID 78", fe.Code(), fe.Exit())
+	p := fault.Payload(err)
+	if p.Code != fault.CodeConfigInvalid || p.Exit() != fault.ExitConfig {
+		t.Fatalf("code %s exit %d, want CONFIG_INVALID 78", p.Code, p.Exit())
 	}
-	if fe.Fix() == "" {
+	if p.Fix == "" {
 		t.Error("CONFIG_INVALID carries no fix")
 	}
 	for _, s := range contains {
-		if !strings.Contains(fe.Message(), s) {
-			t.Errorf("message %q does not contain %q", fe.Message(), s)
+		if !strings.Contains(p.Message, s) {
+			t.Errorf("message %q does not contain %q", p.Message, s)
 		}
 	}
 }
@@ -88,18 +100,18 @@ func TestResolveDefaults(t *testing.T) {
 }
 
 func TestResolveXDGAndEnvOverride(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
+	vars := map[string]string{"HOME": home}
 	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
-		t.Setenv(v, filepath.Join(root, strings.ToLower(v)))
+		vars[v] = filepath.Join(root, strings.ToLower(v))
 	}
-	writeConfig(t, os.Getenv("XDG_CONFIG_HOME"), `bin_dir: "~/from-config"`)
+	writeConfig(t, vars["XDG_CONFIG_HOME"], `bin_dir: "~/from-config"`)
 
 	for _, goos := range []string{"linux", "darwin"} {
-		env := Env{GOOS: goos, Getenv: os.Getenv}
-		t.Setenv(BinDirEnv, "")
-		c, err := Resolve(env)
+		delete(vars, BinDirEnv)
+		c, err := Resolve(envOf(goos, vars))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,8 +125,8 @@ func TestResolveXDGAndEnvOverride(t *testing.T) {
 		}
 
 		override := filepath.Join(root, "envbin")
-		t.Setenv(BinDirEnv, override)
-		c, err = Resolve(env)
+		vars[BinDirEnv] = override
+		c, err = Resolve(envOf(goos, vars))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,10 +236,22 @@ func TestResolveUnreadableConfig(t *testing.T) {
 
 func TestResolveHome(t *testing.T) {
 	t.Parallel()
-	_, err := Resolve(envOf("linux", map[string]string{}))
-	requireConfigInvalid(t, err, "HOME")
-	if n := strings.Count(err.Error(), "HOME"); n != 1 {
-		t.Errorf("HOME reported %d times: %q", n, err)
+	for name, env := range map[string]xdg.Env{
+		"unset":    envOf("linux", map[string]string{}),
+		"relative": envOf("linux", map[string]string{"HOME": "rel"}),
+		"zero env": {},
+	} {
+		_, err := Resolve(env)
+		requireConfigInvalid(t, err,
+			"cannot locate the config directory", "cannot locate the data directory",
+			"cannot locate the state directory", "cannot locate the cache directory",
+			"cannot locate the bin directory")
+		fix := fault.Payload(err).Fix
+		for _, v := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", BinDirEnv} {
+			if !strings.Contains(fix, v) {
+				t.Errorf("%s: fix %q does not name %s", name, fix, v)
+			}
+		}
 	}
 
 	all := map[string]string{
@@ -242,6 +266,19 @@ func TestResolveHome(t *testing.T) {
 	}
 
 	all[BinDirEnv] = "~/b"
-	_, err = Resolve(envOf("linux", all))
-	requireConfigInvalid(t, err, "HOME")
+	_, err := Resolve(envOf("linux", all))
+	requireConfigInvalid(t, err, `"~/b"`, BinDirEnv, "HOME")
+}
+
+// Each problem is reported once, however many lookups hit it.
+func TestResolveReportsEachProblemOnce(t *testing.T) {
+	t.Parallel()
+	_, err := Resolve(envOf("linux", map[string]string{"XDG_CONFIG_HOME": t.TempDir(), BinDirEnv: "~/b"}))
+	msg := fault.Payload(err).Message
+	if n := strings.Count(msg, `"~/b"`); n != 1 {
+		t.Errorf("bin dir problem reported %d times: %q", n, msg)
+	}
+	if n := strings.Count(msg, "cannot locate the data directory"); n != 1 {
+		t.Errorf("data tier reported %d times: %q", n, msg)
+	}
 }

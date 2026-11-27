@@ -5,9 +5,12 @@ package main
 import (
 	"os"
 
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/interrupt"
+
 	"github.com/p3bot/p3bot/internal/cli"
 )
 
 func main() {
-	os.Exit(cli.ExitCode(cli.Execute(os.Args[1:])))
+	os.Exit(fault.ExitCode(interrupt.Run(cli.Execute)))
 }

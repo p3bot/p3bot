@@ -5,9 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/p3bot/x/clikit/fault"
 	"github.com/spf13/cobra"
-
-	"github.com/p3bot/p3bot/internal/fault"
 )
 
 var completionShells = []string{"bash", "zsh", "fish"}
@@ -25,7 +24,7 @@ static, so generating it reads no configuration and no network.`,
 		Args:        cobra.ArbitraryArgs,
 		Annotations: map[string]string{skipConfig: ""},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			shell, err := completionShell(args, a.flags.json)
+			shell, err := completionShell(args, a.modes.JSON())
 			if err != nil {
 				return err
 			}
@@ -48,15 +47,15 @@ func completionShell(args []string, jsonMode bool) (string, error) {
 	fix := "p3bot completion bash"
 	switch {
 	case jsonMode:
-		return "", fault.New(fault.InvalidArgument, "completion prints a shell script and has no JSON output", fix)
+		return "", fault.New(fault.CodeInvalidArgument, "completion prints a shell script and has no JSON output", fix)
 	case len(args) == 0:
-		return "", fault.New(fault.InputRequired, "shell required: "+strings.Join(completionShells, ", "), fix).
+		return "", fault.New(fault.CodeInputRequired, "shell required: "+strings.Join(completionShells, ", "), fix).
 			WithValidValues(completionShells...)
 	case len(args) > 1:
-		return "", fault.New(fault.InvalidArgument, fmt.Sprintf("completion takes one shell, got %d arguments", len(args)), fix).
+		return "", fault.New(fault.CodeInvalidArgument, fmt.Sprintf("completion takes one shell, got %d arguments", len(args)), fix).
 			WithValidValues(completionShells...)
 	case !slices.Contains(completionShells, args[0]):
-		return "", fault.New(fault.InvalidArgument, fmt.Sprintf("unsupported shell %q", args[0]), fix).
+		return "", fault.New(fault.CodeInvalidArgument, fmt.Sprintf("unsupported shell %q", args[0]), fix).
 			WithValidValues(completionShells...)
 	}
 	return args[0], nil

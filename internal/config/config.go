@@ -16,8 +16,9 @@ import (
 	"cuelang.org/go/cue/cuecontext"
 	cueerrors "cuelang.org/go/cue/errors"
 
-	"github.com/p3bot/p3bot/internal/duration"
-	"github.com/p3bot/p3bot/internal/fault"
+	"github.com/p3bot/x/clikit/duration"
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/xdg"
 )
 
 const name = "p3bot"
@@ -36,13 +37,6 @@ const (
 
 //go:embed schema.cue
 var schemaSrc []byte
-
-// Env is the part of the process environment Resolve reads, captured by the
-// caller so resolution depends only on its inputs.
-type Env struct {
-	GOOS   string
-	Getenv func(string) string
-}
 
 // Dirs holds the absolute directories p3bot uses. Nothing here is created by
 // resolution.
@@ -64,20 +58,6 @@ type Config struct {
 	VersionCacheTTL time.Duration
 }
 
-type tier struct {
-	xdgEnv    string
-	unixRel   string
-	darwinRel string
-	darwinSub string
-}
-
-var (
-	configTier = tier{"XDG_CONFIG_HOME", ".config", "Library/Application Support", "config"}
-	dataTier   = tier{"XDG_DATA_HOME", ".local/share", "Library/Application Support", "data"}
-	stateTier  = tier{"XDG_STATE_HOME", ".local/state", "Library/Application Support", "state"}
-	cacheTier  = tier{"XDG_CACHE_HOME", ".cache", "Library/Caches", ""}
-)
-
 type fileConfig struct {
 	BinDir          *string `json:"bin_dir"`
 	VersionCacheTTL *string `json:"version_cache_ttl"`
@@ -89,57 +69,69 @@ type problem struct {
 }
 
 type resolver struct {
-	env          Env
-	home         string
-	homeReported bool
-	problems     []problem
+	env      xdg.Env
+	home     string
+	homeErr  error
+	homeRead bool
+	problems []problem
 }
 
 func (r *resolver) fail(message, fix string) {
+	for _, p := range r.problems {
+		if p.message == message {
+			return
+		}
+	}
 	r.problems = append(r.problems, problem{message, fix})
 }
 
-// homeDir returns $HOME, recording a problem once when it is needed but not
-// an absolute path.
-func (r *resolver) homeDir() (string, bool) {
-	if r.home != "" {
-		return r.home, true
-	}
-	if h := r.env.Getenv("HOME"); filepath.IsAbs(h) {
-		r.home = filepath.Clean(h)
-		return r.home, true
-	}
-	if r.homeReported {
-		return "", false
-	}
-	r.homeReported = true
-	r.fail("HOME is not set to an absolute path, so default directories cannot be resolved", "set HOME to your home directory")
-	return "", false
-}
-
-func (r *resolver) tierDir(t tier) string {
-	if base := r.env.Getenv(t.xdgEnv); filepath.IsAbs(base) {
-		return filepath.Join(base, name)
-	}
-	home, ok := r.homeDir()
-	if !ok {
+func (r *resolver) getenv(key string) string {
+	if r.env.Getenv == nil {
 		return ""
 	}
-	if r.env.GOOS == "darwin" {
-		return filepath.Join(home, filepath.FromSlash(t.darwinRel), name, t.darwinSub)
+	return r.env.Getenv(key)
+}
+
+// homeDir returns the absolute home directory from the same source xdg reads,
+// so the bin dir and the tiers never disagree about it.
+func (r *resolver) homeDir() (string, error) {
+	if !r.homeRead {
+		r.homeRead = true
+		r.home, r.homeErr = "", errors.New("home directory is unknown")
+		if r.env.HomeDir != nil {
+			r.home, r.homeErr = r.env.HomeDir()
+		}
+		if r.homeErr == nil && !filepath.IsAbs(r.home) {
+			r.homeErr = fmt.Errorf("home directory %q is not an absolute path", r.home)
+		}
+		if r.homeErr == nil {
+			r.home = filepath.Clean(r.home)
+		}
 	}
-	return filepath.Join(home, filepath.FromSlash(t.unixRel), name)
+	return r.home, r.homeErr
+}
+
+// tierDir records a failed tier's own message and fix, which name the XDG
+// variable that would resolve it.
+func (r *resolver) tierDir(get func() (string, error)) string {
+	dir, err := get()
+	if err != nil {
+		r.fail(err.Error(), fault.Payload(err).Fix)
+	}
+	return dir
 }
 
 // binDir validates a bin dir value: an absolute path, or one starting with
-// ~/ that expands against $HOME.
+// ~/ that expands against the home directory.
 func (r *resolver) binDir(value, source, fix string) string {
 	switch {
 	case filepath.IsAbs(value):
 		return filepath.Clean(value)
 	case strings.HasPrefix(value, "~/"):
-		home, ok := r.homeDir()
-		if !ok {
+		home, err := r.homeDir()
+		if err != nil {
+			r.fail(fmt.Sprintf("cannot expand bin dir %q from %s: %v", value, source, err),
+				"set HOME to your home directory, or "+fix)
 			return ""
 		}
 		return filepath.Join(home, value[2:])
@@ -151,13 +143,17 @@ func (r *resolver) binDir(value, source, fix string) string {
 
 // Resolve returns the configuration for env. Every problem found is reported
 // in one CONFIG_INVALID error. A missing config.cue is not a problem.
-func Resolve(env Env) (Config, error) {
+func Resolve(env xdg.Env) (Config, error) {
+	dirs, err := xdg.New(name, env)
+	if err != nil {
+		return Config{}, err
+	}
 	r := &resolver{env: env}
 	var c Config
-	c.Dirs.Config = r.tierDir(configTier)
-	c.Dirs.Data = r.tierDir(dataTier)
-	c.Dirs.State = r.tierDir(stateTier)
-	c.Dirs.Cache = r.tierDir(cacheTier)
+	c.Dirs.Config = r.tierDir(dirs.Config)
+	c.Dirs.Data = r.tierDir(dirs.Data)
+	c.Dirs.State = r.tierDir(dirs.State)
+	c.Dirs.Cache = r.tierDir(dirs.Cache)
 
 	var file fileConfig
 	if c.Dirs.Config != "" {
@@ -174,7 +170,7 @@ func Resolve(env Env) (Config, error) {
 	if file.BinDir != nil {
 		fileBin = r.binDir(*file.BinDir, c.File, "set bin_dir in "+c.File+" to an absolute path or a ~/ path")
 	}
-	switch v := env.Getenv(BinDirEnv); {
+	switch v := r.getenv(BinDirEnv); {
 	case v != "":
 		c.BinSource = SourceEnv
 		c.Dirs.Bin = r.binDir(v, BinDirEnv, "set "+BinDirEnv+" to an absolute path or a ~/ path, or unset it")
@@ -183,7 +179,10 @@ func Resolve(env Env) (Config, error) {
 		c.Dirs.Bin = fileBin
 	default:
 		c.BinSource = SourceDefault
-		if home, ok := r.homeDir(); ok {
+		if home, err := r.homeDir(); err != nil {
+			r.fail("cannot locate the bin directory: "+err.Error(),
+				"set HOME to your home directory, or set "+BinDirEnv+" to an absolute path")
+		} else {
 			c.Dirs.Bin = filepath.Join(home, ".local", "bin")
 		}
 	}
@@ -199,11 +198,14 @@ func Resolve(env Env) (Config, error) {
 
 	if len(r.problems) > 0 {
 		msgs := make([]string, len(r.problems))
-		fixes := make([]string, len(r.problems))
+		var fixes []string
 		for i, p := range r.problems {
-			msgs[i], fixes[i] = p.message, p.fix
+			msgs[i] = p.message
+			if !slices.Contains(fixes, p.fix) {
+				fixes = append(fixes, p.fix)
+			}
 		}
-		return Config{}, fault.New(fault.ConfigInvalid, strings.Join(msgs, "; "), strings.Join(fixes, "; "))
+		return Config{}, fault.New(fault.CodeConfigInvalid, strings.Join(msgs, "; "), strings.Join(fixes, "; "))
 	}
 	return c, nil
 }

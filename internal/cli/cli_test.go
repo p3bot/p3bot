@@ -9,16 +9,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/output"
+	"github.com/p3bot/x/clikit/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/p3bot/p3bot/internal/fault"
+	"github.com/p3bot/p3bot/internal/codes"
 )
 
 const testVersion = "v1.2.3"
@@ -48,14 +49,29 @@ func testEnv(t *testing.T, extra map[string]string) map[string]string {
 	return env
 }
 
-func newTestApp(env map[string]string, stdout, stderr *bytes.Buffer) *app {
-	return newApp(system{
-		stdout:  stdout,
-		stderr:  stderr,
-		getenv:  func(k string) string { return env[k] },
+// testSystem is a non-terminal run on Linux whose variables are env and
+// whose home directory is env["HOME"], unknown when that is unset.
+func testSystem(env map[string]string, stdout, stderr io.Writer) system {
+	return system{
+		stdout: stdout,
+		stderr: stderr,
+		lookupEnv: func(k string) (string, bool) {
+			v, ok := env[k]
+			return v, ok
+		},
+		homeDir: func() (string, error) {
+			if env["HOME"] == "" {
+				return "", errors.New("$HOME is not defined")
+			}
+			return env["HOME"], nil
+		},
 		goos:    "linux",
-		version: testVersion,
-	})
+		version: version.Info{Version: testVersion},
+	}
+}
+
+func newTestApp(env map[string]string, stdout, stderr *bytes.Buffer) *app {
+	return newApp(testSystem(env, stdout, stderr))
 }
 
 func runWith(t *testing.T, env map[string]string, extend func(a *app, root *cobra.Command), args ...string) result {
@@ -67,7 +83,7 @@ func runWith(t *testing.T, env map[string]string, extend func(a *app, root *cobr
 		extend(a, root)
 	}
 	err := a.execute(context.Background(), root, args)
-	return result{stdout.String(), stderr.String(), err, ExitCode(err)}
+	return result{stdout.String(), stderr.String(), err, fault.ExitCode(err)}
 }
 
 func runCLI(t *testing.T, args ...string) result {
@@ -85,7 +101,7 @@ type wireEnvelope struct {
 		Transient   *bool    `json:"transient"`
 		ValidValues []string `json:"valid_values"`
 	} `json:"error"`
-	Warnings []fault.Warning `json:"warnings"`
+	Warnings []fault.WarningPayload `json:"warnings"`
 }
 
 // decodeOne requires stdout to hold exactly one JSON document.
@@ -102,23 +118,28 @@ func decodeOne(t *testing.T, stdout string) wireEnvelope {
 	return env
 }
 
-func requireErrorEnvelope(t *testing.T, r result, code fault.Code) wireEnvelope {
+func requireErrorEnvelope(t *testing.T, r result, code string) wireEnvelope {
+	t.Helper()
+	return requireDomainErrorEnvelope(t, r, code, fault.ErrorPayload{Code: code}.Exit())
+}
+
+func requireDomainErrorEnvelope(t *testing.T, r result, code string, exit int) wireEnvelope {
 	t.Helper()
 	env := decodeOne(t, r.stdout)
-	if env.Status != statusError || env.Error == nil {
+	if env.Status != "error" || env.Error == nil {
 		t.Fatalf("envelope = %s, want an error", r.stdout)
 	}
-	if env.Error.Code != string(code) {
+	if env.Error.Code != code {
 		t.Fatalf("code = %s, want %s: %s", env.Error.Code, code, env.Error.Message)
 	}
 	if env.Error.Fix == "" || env.Error.Message == "" {
 		t.Errorf("error lacks message or fix: %s", r.stdout)
 	}
-	if env.Error.Transient == nil || *env.Error.Transient != code.Transient() {
-		t.Errorf("transient = %v, want %v", env.Error.Transient, code.Transient())
+	if env.Error.Transient == nil || *env.Error.Transient != (exit == fault.ExitTransient) {
+		t.Errorf("transient = %v, want %v", env.Error.Transient, exit == fault.ExitTransient)
 	}
-	if r.exit != code.Exit() {
-		t.Errorf("exit = %d, want %d", r.exit, code.Exit())
+	if r.exit != exit {
+		t.Errorf("exit = %d, want %d", r.exit, exit)
 	}
 	if r.stderr != "" {
 		t.Errorf("stderr under --json = %q, want empty", r.stderr)
@@ -147,30 +168,8 @@ func TestVersion(t *testing.T) {
 	r = runCLI(t, "--version", "--json")
 	env := decodeOne(t, r.stdout)
 	var data map[string]string
-	if err := json.Unmarshal(env.Data, &data); err != nil || env.Status != statusOK || data["version"] != testVersion {
+	if err := json.Unmarshal(env.Data, &data); err != nil || env.Status != "ok" || data["version"] != testVersion {
 		t.Errorf("--version --json = %s", r.stdout)
-	}
-}
-
-func TestBuildVersion(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		info *debug.BuildInfo
-		ok   bool
-		want string
-	}{
-		{"tagged", &debug.BuildInfo{Main: debug.Module{Version: "v0.4.0"}}, true, "v0.4.0"},
-		{"local", &debug.BuildInfo{Main: debug.Module{Version: "v0.0.0-20261116000000-abcdef123456+dirty"}}, true, "v0.0.0-20261116000000-abcdef123456+dirty"},
-		{"devel", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "(devel)"},
-		{"empty", &debug.BuildInfo{}, true, "(unknown)"},
-		{"missing", nil, false, "(unknown)"},
-	}
-	for _, tt := range tests {
-		got := buildVersion(func() (*debug.BuildInfo, bool) { return tt.info, tt.ok })
-		if got != tt.want {
-			t.Errorf("%s: buildVersion = %q, want %q", tt.name, got, tt.want)
-		}
 	}
 }
 
@@ -184,7 +183,7 @@ func TestHelp(t *testing.T) {
 		r = runCLI(t, append(args, "--json")...)
 		env := decodeOne(t, r.stdout)
 		var data map[string]string
-		if err := json.Unmarshal(env.Data, &data); err != nil || env.Status != statusOK || !strings.Contains(data["help"], "Usage:") {
+		if err := json.Unmarshal(env.Data, &data); err != nil || env.Status != "ok" || !strings.Contains(data["help"], "Usage:") {
 			t.Errorf("%v --json: %s", args, r.stdout)
 		}
 	}
@@ -195,14 +194,14 @@ func TestForcedErrorsUnderJSON(t *testing.T) {
 	tests := []struct {
 		name  string
 		args  []string
-		code  fault.Code
+		code  string
 		valid []string
 	}{
-		{"invalid color", []string{"--color=bogus", "--json"}, fault.InvalidColor, []string{"auto", "always", "never"}},
-		{"unknown command", []string{"bogus", "--json"}, fault.InvalidArgument, nil},
-		{"json before unknown flag", []string{"--json", "--bogus"}, fault.InvalidArgument, nil},
-		{"json after unknown flag", []string{"--bogus", "--json"}, fault.InvalidArgument, nil},
-		{"completion missing shell", []string{"completion", "--json"}, fault.InvalidArgument, nil},
+		{"invalid color", []string{"--color=bogus", "--json"}, fault.CodeInvalidColor, []string{"auto", "always", "never"}},
+		{"unknown command", []string{"bogus", "--json"}, fault.CodeInvalidArgument, nil},
+		{"json before unknown flag", []string{"--json", "--bogus"}, fault.CodeInvalidArgument, nil},
+		{"json after unknown flag", []string{"--bogus", "--json"}, fault.CodeInvalidArgument, nil},
+		{"completion missing shell", []string{"completion", "--json"}, fault.CodeInvalidArgument, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -234,7 +233,7 @@ func TestErrorEnvelopeEveryCommand(t *testing.T) {
 			append(slices.Clone(path), "--bogus", "--json"),
 			append(slices.Clone(path), "--json", "--bogus"),
 		} {
-			requireErrorEnvelope(t, runCLI(t, args...), fault.InvalidArgument)
+			requireErrorEnvelope(t, runCLI(t, args...), fault.CodeInvalidArgument)
 		}
 	}
 }
@@ -273,35 +272,6 @@ func TestErrorDecoration(t *testing.T) {
 	}
 }
 
-func TestDecorates(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name  string
-		color string
-		env   map[string]string
-		tty   bool
-		want  bool
-	}{
-		{"auto tty", "auto", nil, true, true},
-		{"auto pipe", "auto", nil, false, false},
-		{"always beats NO_COLOR", "always", map[string]string{"NO_COLOR": "1"}, false, true},
-		{"never beats FORCE_COLOR", "never", map[string]string{"FORCE_COLOR": "1"}, true, false},
-		{"NO_COLOR", "auto", map[string]string{"NO_COLOR": "1"}, true, false},
-		{"NO_COLOR beats FORCE_COLOR", "auto", map[string]string{"NO_COLOR": "1", "FORCE_COLOR": "1"}, true, false},
-		{"FORCE_COLOR", "auto", map[string]string{"FORCE_COLOR": "1"}, false, true},
-		{"CLICOLOR_FORCE", "auto", map[string]string{"CLICOLOR_FORCE": "1"}, false, true},
-		{"FORCE_COLOR beats dumb", "auto", map[string]string{"FORCE_COLOR": "1", "TERM": "dumb"}, false, true},
-		{"dumb", "auto", map[string]string{"TERM": "dumb"}, true, false},
-		{"invalid acts as auto", "bogus", nil, true, true},
-	}
-	for _, tt := range tests {
-		got := decorates(tt.color, func(k string) string { return tt.env[k] }, tt.tty)
-		if got != tt.want {
-			t.Errorf("%s: decorates = %v, want %v", tt.name, got, tt.want)
-		}
-	}
-}
-
 func TestCompletion(t *testing.T) {
 	t.Parallel()
 	markers := map[string]string{
@@ -321,14 +291,14 @@ func TestCompletionArguments(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		args []string
-		code fault.Code
+		code string
 	}{
-		{[]string{"completion"}, fault.InputRequired},
-		{[]string{"completion", "bash", "zsh"}, fault.InvalidArgument},
-		{[]string{"completion", "powershell"}, fault.InvalidArgument},
+		{[]string{"completion"}, fault.CodeInputRequired},
+		{[]string{"completion", "bash", "zsh"}, fault.CodeInvalidArgument},
+		{[]string{"completion", "powershell"}, fault.CodeInvalidArgument},
 	} {
 		r := runCLI(t, tt.args...)
-		if r.exit != 2 || !strings.Contains(r.stderr, string(tt.code)) || !strings.Contains(r.stderr, "bash, zsh, fish") {
+		if r.exit != 2 || !strings.Contains(r.stderr, tt.code) || !strings.Contains(r.stderr, "bash, zsh, fish") {
 			t.Errorf("%v: exit %d stderr %q, want %s listing the shells", tt.args, r.exit, r.stderr, tt.code)
 		}
 	}
@@ -352,12 +322,12 @@ func TestConfigErrors(t *testing.T) {
 		t.Parallel()
 		env := testEnv(t, nil)
 		writeConfigFile(t, env, "bin_dir: \"")
-		requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.ConfigInvalid)
+		requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.CodeConfigInvalid)
 	})
 	t.Run("relative P3BOT_BIN_DIR", func(t *testing.T) {
 		t.Parallel()
 		env := testEnv(t, map[string]string{"P3BOT_BIN_DIR": "rel/bin"})
-		got := requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.ConfigInvalid)
+		got := requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.CodeConfigInvalid)
 		if !strings.Contains(got.Error.Message, `"rel/bin"`) || !strings.Contains(got.Error.Message, "P3BOT_BIN_DIR") {
 			t.Errorf("message %q does not name the value and its source", got.Error.Message)
 		}
@@ -382,42 +352,59 @@ func TestConfigResolvedIntoApp(t *testing.T) {
 }
 
 // A coded error from an operational package reaches the envelope with its
-// code, fix, and valid values intact and any wrapped context kept; an
-// uncoded one becomes UNKNOWN, exit 1, never retryable.
+// code, fix, valid values, and exit intact and any wrapped context kept; an
+// uncoded one becomes UNKNOWN, exit 1, never retryable, with a fix.
 func TestCommandErrorsReachEnvelope(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		err     error
-		code    fault.Code
+		code    string
+		exit    int
 		message string
+		fix     string
+		valid   []string
 	}{
-		{fault.New(fault.UpstreamError, "proxy.golang.org: timeout", "p3bot install snag"), fault.UpstreamError, "proxy.golang.org: timeout"},
-		{fmt.Errorf("installing tk: %w", fault.New(fault.Conflict, "modified", "p3bot doctor")), fault.Conflict, "installing tk: modified"},
-		{fault.New(fault.InputRequired, "tool required", "p3bot install tk").WithValidValues("tk", "tkv"), fault.InputRequired, "tool required"},
-		{errors.New("something unexpected"), fault.Unknown, "something unexpected"},
+		{fault.New(fault.CodeUpstreamError, "proxy.golang.org: timeout", "p3bot install snag"), fault.CodeUpstreamError, 75, "proxy.golang.org: timeout", "p3bot install snag", nil},
+		{fmt.Errorf("installing tk: %w", fault.New(fault.CodeConflict, "modified", "p3bot doctor")), fault.CodeConflict, 5, "installing tk: modified", "p3bot doctor", nil},
+		{fault.New(fault.CodeInputRequired, "tool required", "p3bot install tk").WithValidValues("tk", "tkv"), fault.CodeInputRequired, 2, "tool required", "p3bot install tk", []string{"tk", "tkv"}},
+		{codes.GoMissing.New("go not found on PATH", "install Go 1.27 or later"), codes.GoMissing.String(), 78, "go not found on PATH", "install Go 1.27 or later", nil},
+		{fmt.Errorf("snag: %w", codes.Timeout.New("timed out", "p3bot install snag --timeout 10m")), codes.Timeout.String(), 75, "snag: timed out", "p3bot install snag --timeout 10m", nil},
+		{errors.New("something unexpected"), fault.CodeUnknown, 1, "something unexpected", "rerun with --debug for details", nil},
 	}
 	for _, tt := range tests {
 		extend := func(_ *app, root *cobra.Command) {
 			root.AddCommand(&cobra.Command{Use: "fail", RunE: func(*cobra.Command, []string) error { return tt.err }})
 		}
 		r := runWith(t, testEnv(t, nil), extend, "fail", "--json")
-		env := requireErrorEnvelope(t, r, tt.code)
-		if env.Error.Message != tt.message {
-			t.Errorf("message = %q, want %q", env.Error.Message, tt.message)
-		}
-		if fe, ok := errors.AsType[*fault.Error](tt.err); ok && (env.Error.Fix != fe.Fix() || !slices.Equal(env.Error.ValidValues, fe.ValidValues())) {
+		env := requireDomainErrorEnvelope(t, r, tt.code, tt.exit)
+		if env.Error.Message != tt.message || env.Error.Fix != tt.fix || !slices.Equal(env.Error.ValidValues, tt.valid) {
 			t.Errorf("error changed on its way to the envelope: %s", r.stdout)
 		}
 	}
 }
 
-func TestOK(t *testing.T) {
+// Text errors stay one line however the message was built.
+func TestTextErrorIsOneLine(t *testing.T) {
 	t.Parallel()
-	warning := fault.Warning{Code: fault.AlreadyDeleted, Message: "tk was already removed", Fix: "p3bot list"}
+	extend := func(_ *app, root *cobra.Command) {
+		root.AddCommand(&cobra.Command{Use: "fail", RunE: func(*cobra.Command, []string) error {
+			return errors.New("first\nsecond\x1b[31m")
+		}})
+	}
+	r := runWith(t, testEnv(t, nil), extend, "fail")
+	first, _, _ := strings.Cut(r.stderr, "\n")
+	if !strings.HasPrefix(first, "Error: first") || !strings.Contains(first, "second") || strings.Contains(r.stderr, "\x1b") {
+		t.Errorf("stderr = %q, want the whole message on the Error line without escapes", r.stderr)
+	}
+}
+
+func TestData(t *testing.T) {
+	t.Parallel()
+	warning := fault.WarningPayload{Code: fault.WarningAlreadyDeleted, Message: "tk was already removed", Fix: "p3bot list"}
 	cmd := func(data any) func(*app, *cobra.Command) {
 		return func(a *app, root *cobra.Command) {
 			root.AddCommand(&cobra.Command{Use: "probe", RunE: func(*cobra.Command, []string) error {
-				return a.ok(data, warning)
+				return a.out.Data(data, warning)
 			}})
 		}
 	}
@@ -425,8 +412,8 @@ func TestOK(t *testing.T) {
 	r := runWith(t, testEnv(t, nil), cmd(lines{"removed tk"}), "probe", "--json")
 	env := decodeOne(t, r.stdout)
 	var data []string
-	if err := json.Unmarshal(env.Data, &data); err != nil || r.exit != 0 || env.Status != statusOK || !slices.Equal(data, []string{"removed tk"}) {
-		t.Errorf("ok --json: exit %d %s", r.exit, r.stdout)
+	if err := json.Unmarshal(env.Data, &data); err != nil || r.exit != 0 || env.Status != "ok" || !slices.Equal(data, []string{"removed tk"}) {
+		t.Errorf("Data --json: exit %d %s", r.exit, r.stdout)
 	}
 	if len(env.Warnings) != 1 || env.Warnings[0] != warning {
 		t.Errorf("warnings = %+v", env.Warnings)
@@ -439,12 +426,12 @@ func TestOK(t *testing.T) {
 
 	r = runWith(t, testEnv(t, nil), cmd(lines{"removed tk"}), "probe")
 	if r.exit != 0 || r.stdout != "removed tk\n" || r.stderr != "Warning: tk was already removed\n  Fix: p3bot list\n" {
-		t.Errorf("ok text: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
+		t.Errorf("Data text: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
 	}
 
 	r = runWith(t, testEnv(t, nil), cmd(lines{"removed tk"}), "probe", "--quiet")
 	if r.stdout != "removed tk\n" || r.stderr != "" {
-		t.Errorf("ok --quiet: stdout %q stderr %q", r.stdout, r.stderr)
+		t.Errorf("Data --quiet: stdout %q stderr %q", r.stdout, r.stderr)
 	}
 
 	r = runWith(t, testEnv(t, nil), cmd(struct{}{}), "probe")
@@ -452,6 +439,8 @@ func TestOK(t *testing.T) {
 		t.Errorf("non-renderer in text mode must fail: exit %d stdout %q", r.exit, r.stdout)
 	}
 }
+
+var _ output.TextRenderer = lines(nil)
 
 type lines []string
 
@@ -479,26 +468,6 @@ func TestCancelledRunRendersNothing(t *testing.T) {
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("cancelled run rendered output: stdout %q stderr %q", stdout.String(), stderr.String())
-	}
-}
-
-func TestExitCode(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		err  error
-		want int
-	}{
-		{nil, 0},
-		{&InterruptedError{Signal: syscall.SIGINT}, 130},
-		{&InterruptedError{Signal: syscall.SIGTERM}, 143},
-		{fault.New(fault.ConfigInvalid, "m", "f"), 78},
-		{fault.New(fault.UpstreamError, "m", "f"), 75},
-		{errors.New("plain"), 1},
-	}
-	for _, tt := range tests {
-		if got := ExitCode(tt.err); got != tt.want {
-			t.Errorf("ExitCode(%v) = %d, want %d", tt.err, got, tt.want)
-		}
 	}
 }
 
@@ -580,10 +549,10 @@ func TestLostStdoutFailsRun(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"--help", "--json"}, {}, {"--version"}, {"--version", "--json"}, {"completion", "bash"}} {
 		var stderr bytes.Buffer
 		env := testEnv(t, nil)
-		a := newApp(system{stdout: failingWriter{}, stderr: &stderr, getenv: func(k string) string { return env[k] }, goos: "linux", version: testVersion})
+		a := newApp(testSystem(env, failingWriter{}, &stderr))
 		err := a.execute(context.Background(), a.newRoot(), args)
-		if ExitCode(err) != 1 {
-			t.Errorf("%v: exit %d (%v), want 1", args, ExitCode(err), err)
+		if fault.ExitCode(err) != 1 {
+			t.Errorf("%v: exit %d (%v), want 1", args, fault.ExitCode(err), err)
 		}
 		if !strings.Contains(stderr.String(), "disk full") {
 			t.Errorf("%v: stderr %q does not explain the failure", args, stderr.String())

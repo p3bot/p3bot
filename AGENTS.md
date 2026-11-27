@@ -9,7 +9,7 @@ The module is scaffolded with the CLI foundations. Commands that exist:
 | Command | Behaviour |
 | --- | --- |
 | `p3bot` | Prints help. Resolves configuration first, so a broken config exits 78 |
-| `p3bot --version` | Version from build info (`debug.ReadBuildInfo`); `go install` sets no linker flags |
+| `p3bot --version` | Version from build info through `clikit/version`, `dev` when none is recorded; p3bot has no ldflags variable |
 | `p3bot completion bash\|zsh\|fish` | Completion script on stdout. Ignores configuration |
 
 The accepted design is `p3bot-x6fh` in the tk board (`tk design get p3bot-x6fh`). Install, update, uninstall, list, get, env, doctor, skill, and quickstart land in later tickets, and each adds its command to the table above.
@@ -50,22 +50,23 @@ The embedded index in `internal/index` names each managed binary and its module.
 | Platforms | Linux and macOS, amd64 and arm64 | Windows is a non-goal |
 | License | MPL-2.0 | |
 
-Dependencies are limited to `cobra`, `cuelang.org/go`, `agentdex`, `golang.org/x/mod`, `golang.org/x/term`, `fatih/color`, and `goccy/go-yaml`. Add each in the change that first uses it. `spf13/pflag` is Cobra's flag library, not a separate dependency, and may be imported directly.
+Dependencies are limited to `github.com/p3bot/x/clikit`, `cobra`, `cuelang.org/go`, `agentdex`, `golang.org/x/mod`, `golang.org/x/term`, `fatih/color`, and `goccy/go-yaml`. `golang.org/x/term` and `fatih/color` arrive through clikit. Add each in the change that first uses it. `spf13/pflag` is Cobra's flag library, not a separate dependency, and may be imported directly.
 
 Layout:
 
 | Path | Holds |
 | --- | --- |
-| `cmd/p3bot/main.go` | Entry point: run, map a signal or error to an exit code, exit |
-| `internal/cli` | Cobra tree, output helpers, JSON envelope, error rendering. One app and tree per run, no package-level flag state |
-| `internal/fault` | Error type, codes, warning codes, and the code-to-exit mapping. Imports only the standard library |
-| `internal/config` | Directory tiers, bin dir, and `config.cue` loading |
-| `internal/duration` | The CLI guide's duration grammar (`30s`, `1h30m`, `7d`, `0`) |
+| `cmd/p3bot/main.go` | Entry point, exactly `os.Exit(fault.ExitCode(interrupt.Run(cli.Execute)))` |
+| `internal/cli` | Cobra tree, global flags, mode detection, and the error boundary. One app, tree, and `output.Output` per run, no package-level flag state |
+| `internal/codes` | p3bot's domain error codes, each declared once with its exit code. Imports only clikit |
+| `internal/config` | Bin dir and `config.cue` loading; tiers come from `clikit/xdg` |
 | `internal/index` | Embedded index of managed binaries and modules |
 
-Keep the operational logic out of `internal/cli`. Operational packages import no Cobra, read the environment only through values passed in, and return `*fault.Error`; `internal/cli` renders it unchanged. A user interface beyond the CLI (a local web page served on `127.0.0.1`, or a desktop UI) may be added later and must reuse the same packages. A GUI toolkit that needs cgo is out.
+The shared module `github.com/p3bot/x/clikit` owns exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, and atomic writes. p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new tag.
 
-The Go CLI design guide (`start get contexts:golang/design/cli`) is advisory. Adopt its repo-shape conventions. Decisions recorded in this file override it. Where p3bot departs from it: the error type and exit mapping live in `internal/fault`, not `internal/cli`; there is no `--config` flag, system config, profiles, jobs, API client, or pagination; p3bot never prompts.
+Keep the operational logic out of `internal/cli`. Operational packages import no Cobra, read the environment only through values passed in, and return coded errors; `internal/cli` renders them unchanged. A user interface beyond the CLI (a local web page served on `127.0.0.1`, or a desktop UI) may be added later and must reuse the same packages. A GUI toolkit that needs cgo is out.
+
+The Go CLI design guide (`start get contexts:golang/design/cli`) is advisory. Adopt its repo-shape conventions. Decisions recorded in this file override it. Where p3bot departs from it: the error contract lives in `clikit/fault`, not `internal/cli`; there is no `--config` flag, system config, profiles, jobs, API client, or pagination; p3bot never prompts.
 
 ## Output and errors
 
@@ -73,9 +74,11 @@ The Go CLI design guide (`start get contexts:golang/design/cli`) is advisory. Ad
 - Global flags: `--json`, `--quiet`, `--no-input`, `--color auto|always|never`, `--verbose`, `--debug`
 - `--json` puts one envelope on stdout: `{"status":"ok","data":...,"warnings":[...]}` or `{"status":"error","error":{"code","message","fix","transient","valid_values"}}`. Warnings ride in `warnings`. Next steps for a tool ride in a per-tool `next_commands` list in `data`, because the envelope's `next` is reserved for pagination cursors
 - p3bot never prompts. Missing input is `INPUT_REQUIRED` (exit 2) with `valid_values`
-- Build errors with `fault.New(code, message, fix)`, adding `WithValidValues` or `WithCause` as needed. It panics on an empty message or fix. Wrapping one with `%w` keeps its code and fix, and the added context shows in the rendered message
-- Every code and its exit is defined once in `fault.Code.Exit`. `transient` is derived from the code: true exactly when the exit is 75. The `exhaustive` linter fails if a code is missing from the switch
-- An error with no code renders as `UNKNOWN`, exit 1. Exit 75 is a promise that retrying can help; use it only for recognised network, proxy, rate-limit, and timeout failures
+- A coded error is a clikit `*fault.Error` or any error implementing `Code() string`. Build a canonical one with `fault.New(fault.CodeX, message, fix)` and a domain one with `codes.X.New(message, fix)`, adding `WithValidValues` or `WithCause` as needed. Never pass a code string literal
+- Every error p3bot builds carries a non-empty message and fix. `fault.New` does not check this, so review does. Wrapping one with `%w` keeps its code and fix, and the added context shows in the rendered message
+- Canonical codes take their exit from clikit's table. Domain codes and their exits are declared once in `internal/codes`, whose test fails on a canonical, duplicate, or invalid declaration. `transient` is derived from the exit: true exactly when it is 75
+- An error carried inside `data`, such as a per-tool outcome, is encoded as `*fault.ErrorPayload` from `fault.Payload(err)`, so it has the same shape and derived `transient` as the envelope's error
+- An error with no code renders as `UNKNOWN`, exit 1, with fix `rerun with --debug for details`. A parser failure renders as `INVALID_ARGUMENT` with fix `<command path> --help`. Exit 75 is a promise that retrying can help; use it only for recognised network, proxy, rate-limit, and timeout failures
 - A signal exits 128+signum (Ctrl-C is 130)
 
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict, 75 transient, 78 configuration.
@@ -93,7 +96,9 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict, 75 
 - An absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` replaces the base on both platforms. Relative values are ignored
 - Bin dir precedence: `P3BOT_BIN_DIR`, then `bin_dir` in `config.cue`, then `~/.local/bin`. An empty `P3BOT_BIN_DIR` counts as unset. A value must be absolute or start with `~/`; anything else is `CONFIG_INVALID` naming the value and its source
 - `config.cue` holds only `bin_dir` and `version_cache_ttl` (duration grammar, default `1h`). Unknown fields, bad values, and an unreadable file are `CONFIG_INVALID` (exit 78), with every problem reported at once. A missing file is not an error
+- `P3BOT_DEBUG` turns on `--debug` and `P3BOT_NO_INPUT` turns on `--no-input`. Each accepts 1, 0, true, false, yes, or no; any other value is `CONFIG_INVALID` for every command that resolves configuration
 - There is no `--config` flag and no other p3bot environment variable
+- Every file write another process may read (ownership records, the version cache) goes through `clikit/atomicfile`, and directories are created with `xdg.Ensure`
 
 ## Checks
 

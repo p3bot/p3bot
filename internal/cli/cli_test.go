@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -415,7 +416,7 @@ func TestData(t *testing.T) {
 	if err := json.Unmarshal(env.Data, &data); err != nil || r.exit != 0 || env.Status != "ok" || !slices.Equal(data, []string{"removed tk"}) {
 		t.Errorf("Data --json: exit %d %s", r.exit, r.stdout)
 	}
-	if len(env.Warnings) != 1 || env.Warnings[0] != warning {
+	if !reflect.DeepEqual(env.Warnings, []fault.WarningPayload{warning}) {
 		t.Errorf("warnings = %+v", env.Warnings)
 	}
 

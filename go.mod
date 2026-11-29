@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	cuelang.org/go v0.17.1
-	github.com/p3bot/x/clikit v0.2.0
+	github.com/p3bot/x v0.1.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 )

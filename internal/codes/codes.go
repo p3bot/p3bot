@@ -1,21 +1,16 @@
 // Package codes declares p3bot's domain error codes, each with its exit code.
 //
-// Canonical codes come from clikit's fault package. A domain code is built
-// only through its Code value here, so its exit code cannot be left out.
+// Canonical codes come from clikit's fault package. fault.MustDomain binds each
+// domain code to its exit code and fails at start on a canonical, repeated, or
+// invalid declaration.
 package codes
 
 import "github.com/p3bot/x/clikit/fault"
 
-// Code is a domain error code and the exit code a failure with it ends in.
-type Code struct {
-	name string
-	exit int
-}
+var declared []fault.DomainCode
 
-var declared []Code
-
-func declare(name string, exit int) Code {
-	c := Code{name: name, exit: exit}
+func declare(name string, exit int) fault.DomainCode {
+	c := fault.MustDomain(name, exit)
 	declared = append(declared, c)
 	return c
 }
@@ -37,14 +32,3 @@ var (
 	ProblemsFound       = declare("PROBLEMS_FOUND", fault.ExitFailure)
 	PartialFailure      = declare("PARTIAL_FAILURE", fault.ExitFailure)
 )
-
-// New returns an error with c's code and exit code, message, and fix.
-func (c Code) New(message, fix string) *fault.Error {
-	return fault.New(c.name, message, fix).WithDomainExitCode(c.exit)
-}
-
-// String returns the code as it appears in an error payload.
-func (c Code) String() string { return c.name }
-
-// Exit returns the process exit code of an error with c.
-func (c Code) Exit() int { return c.exit }

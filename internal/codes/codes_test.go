@@ -8,26 +8,16 @@ import (
 	"github.com/p3bot/x/clikit/fault"
 )
 
+// TestDeclarations holds p3bot's own rule on top of fault.MustDomain's checks:
+// a usage failure takes a canonical code, so no domain code exits 2.
 func TestDeclarations(t *testing.T) {
 	t.Parallel()
 	if len(declared) == 0 {
 		t.Fatal("no domain codes declared")
 	}
-	valid := map[int]bool{
-		fault.ExitFailure: true, fault.ExitNotFound: true, fault.ExitPermission: true,
-		fault.ExitConflict: true, fault.ExitTransient: true, fault.ExitConfig: true,
-	}
-	seen := make(map[string]bool)
 	for _, c := range declared {
-		if fault.IsCanonical(c.String()) {
-			t.Errorf("%s is canonical; use clikit's constant", c)
-		}
-		if seen[c.String()] {
-			t.Errorf("%s is declared twice", c)
-		}
-		seen[c.String()] = true
-		if !valid[c.Exit()] {
-			t.Errorf("%s exits %d, want one of 1, 3, 4, 5, 75, 78", c, c.Exit())
+		if c.Exit() == fault.ExitUsage {
+			t.Errorf("%s exits %d; use a canonical usage code", c, c.Exit())
 		}
 	}
 }

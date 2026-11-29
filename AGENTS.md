@@ -50,7 +50,7 @@ The embedded index in `internal/index` names each managed binary and its module.
 | Platforms | Linux and macOS, amd64 and arm64 | Windows is a non-goal |
 | License | MPL-2.0 | |
 
-Dependencies are limited to `github.com/p3bot/x/clikit`, `cobra`, `cuelang.org/go`, `agentdex`, `golang.org/x/mod`, `golang.org/x/term`, `fatih/color`, and `goccy/go-yaml`. `golang.org/x/term` and `fatih/color` arrive through clikit. Add each in the change that first uses it. `spf13/pflag` is Cobra's flag library, not a separate dependency, and may be imported directly.
+Dependencies are limited to `github.com/p3bot/x`, `cobra`, `cuelang.org/go`, `agentdex`, `golang.org/x/mod`, `golang.org/x/term`, `fatih/color`, and `goccy/go-yaml`. `golang.org/x/term` and `fatih/color` arrive through x's clikit packages. Add each in the change that first uses it. `spf13/pflag` is Cobra's flag library, not a separate dependency, and may be imported directly.
 
 Layout:
 
@@ -62,7 +62,7 @@ Layout:
 | `internal/config` | Bin dir and `config.cue` loading; tiers come from `clikit/xdg` |
 | `internal/index` | Embedded index of managed binaries and modules |
 
-The shared module `github.com/p3bot/x/clikit` owns exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, and atomic writes. p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new tag.
+The clikit packages of the shared module `github.com/p3bot/x` own exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, and atomic writes. p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new x tag.
 
 Keep the operational logic out of `internal/cli`. Operational packages import no Cobra, read the environment only through values passed in, and return coded errors; `internal/cli` renders them unchanged. A user interface beyond the CLI (a local web page served on `127.0.0.1`, or a desktop UI) may be added later and must reuse the same packages. A GUI toolkit that needs cgo is out.
 

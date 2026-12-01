@@ -14,11 +14,12 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
-	cueerrors "cuelang.org/go/cue/errors"
 
 	"github.com/p3bot/x/clikit/duration"
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/clikit/xdg"
+
+	"github.com/p3bot/p3bot/internal/cueerr"
 )
 
 // Name is the CLI name: it names the directory tiers and, through clikit,
@@ -233,32 +234,10 @@ func load(path string, out *fileConfig) error {
 	schema := ctx.CompileBytes(schemaSrc).LookupPath(cue.ParsePath("#Config"))
 	v := schema.Unify(ctx.CompileBytes(src, cue.Filename(path)))
 	if err := v.Validate(cue.Concrete(true)); err != nil {
-		return errors.New(describe(path, err))
+		return errors.New(cueerr.Describe(path, err))
 	}
 	if err := v.Decode(out); err != nil {
-		return errors.New(describe(path, err))
+		return errors.New(cueerr.Describe(path, err))
 	}
 	return nil
-}
-
-// describe renders CUE errors as "path:line:col: field: message", locating
-// each in the user's file rather than the embedded schema.
-func describe(path string, err error) string {
-	var parts []string
-	for _, e := range cueerrors.Errors(err) {
-		loc := path
-		for _, pos := range cueerrors.Positions(e) {
-			if pos.Filename() == path {
-				loc = fmt.Sprintf("%s:%d:%d", path, pos.Line(), pos.Column())
-				break
-			}
-		}
-		format, args := e.Msg()
-		msg := fmt.Sprintf(format, args...)
-		if field := strings.Join(slices.DeleteFunc(e.Path(), func(s string) bool { return s == "#Config" }), "."); field != "" {
-			msg = field + ": " + msg
-		}
-		parts = append(parts, loc+": "+strings.Join(strings.Fields(msg), " "))
-	}
-	return strings.Join(parts, "; ")
 }

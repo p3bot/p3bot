@@ -7,6 +7,7 @@ require (
 	github.com/p3bot/x v0.1.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
+	golang.org/x/mod v0.43.0
 )
 
 require (

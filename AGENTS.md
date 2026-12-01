@@ -50,7 +50,7 @@ The embedded index in `internal/index` names each managed binary and its module.
 | Platforms | Linux and macOS, amd64 and arm64 | Windows is a non-goal |
 | License | MPL-2.0 | |
 
-Dependencies are limited to `github.com/p3bot/x`, `cobra`, `cuelang.org/go`, `agentdex`, `golang.org/x/mod`, `golang.org/x/term`, `fatih/color`, and `goccy/go-yaml`. `golang.org/x/term` and `fatih/color` arrive through x's clikit packages. Add each in the change that first uses it. `spf13/pflag` is Cobra's flag library, not a separate dependency, and may be imported directly.
+Dependencies are limited to `github.com/p3bot/x`, `cobra`, `cuelang.org/go`, and `golang.org/x/mod`. `golang.org/x/term` and `fatih/color` arrive through x's clikit packages, and `goccy/go-yaml` through x's `skill` package. Agent detection and skill roots come from x's `skill` and `skill/catalog`, never agentdex. Add each in the change that first uses it. `spf13/pflag` is Cobra's flag library, not a separate dependency, and may be imported directly.
 
 Layout:
 
@@ -61,8 +61,13 @@ Layout:
 | `internal/codes` | p3bot's domain error codes, each declared once with its exit code. Imports only clikit |
 | `internal/config` | Bin dir and `config.cue` loading; tiers come from `clikit/xdg` |
 | `internal/index` | Embedded index of managed binaries and modules |
+| `internal/manifest` | The `p3bot.cue` schema (`schema.cue`, usable with `cue vet`) and manifest validation |
+| `internal/gotool` | Runs `go` with the caller's environment and classifies its failures; `gotooltest` is the fake `go` for tests |
+| `internal/resolve` | A module at a version: resolved version, manifest, and `go.mod` requirement |
+| `internal/latest` | Latest-version lookups and their cache in the cache tier |
+| `internal/cueerr` | One-line rendering of CUE errors, shared by config and manifest |
 
-The clikit packages of the shared module `github.com/p3bot/x` own exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, and atomic writes. p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new x tag.
+The clikit packages of the shared module `github.com/p3bot/x` own exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, atomic writes, and file locks (the lock package lands with `x-t8ys`). p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new x tag.
 
 Keep the operational logic out of `internal/cli`. Operational packages import no Cobra, read the environment only through values passed in, and return coded errors; `internal/cli` renders them unchanged. A user interface beyond the CLI (a local web page served on `127.0.0.1`, or a desktop UI) may be added later and must reuse the same packages. A GUI toolkit that needs cgo is out.
 
@@ -99,6 +104,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict, 75 
 - `P3BOT_DEBUG` turns on `--debug` and `P3BOT_NO_INPUT` turns on `--no-input`. Each accepts 1, 0, true, false, yes, or no; any other value is `CONFIG_INVALID` for every command that resolves configuration
 - There is no `--config` flag and no other p3bot environment variable
 - Every file write another process may read (ownership records, the version cache) goes through `clikit/atomicfile`, and directories are created with `xdg.Ensure`
+- The state lock is taken through x's clikit file lock package. p3bot calls no `flock` and imports no locking library
 
 ## Checks
 

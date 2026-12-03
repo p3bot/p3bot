@@ -63,7 +63,7 @@ func classify(target, goErr, stderr string) error {
 	statuses := proxyStatus.FindAllStringSubmatch(text, -1)
 	for _, m := range statuses {
 		if m[1] == "429" {
-			return fault.New(fault.CodeRateLimited, message, "wait a few minutes, then retry")
+			return fault.CodeRateLimited.New(message, "wait a few minutes, then retry")
 		}
 	}
 	for _, m := range statuses {
@@ -87,14 +87,14 @@ func classify(target, goErr, stderr string) error {
 	// network and authentication failures too.
 	if strings.Contains(text, "unknown revision") || strings.Contains(text, "no matching versions for query") {
 		path, query, _ := strings.Cut(target, "@")
-		return fault.New(fault.CodeNotFound, fmt.Sprintf("%s has no version %s: %s", path, query, message),
+		return fault.CodeNotFound.New(fmt.Sprintf("%s has no version %s: %s", path, query, message),
 			"list the available versions with: go list -m -versions "+path)
 	}
 	if buildHeader.MatchString(text) {
 		return codes.BuildFailed.New("building "+target+" failed: "+message,
 			"rerun with --verbose for go's build log, and report the failure to the tool's maintainers")
 	}
-	return fault.New(fault.CodeUnknown, message, unknownFix)
+	return fault.CodeUnknown.New(message, unknownFix)
 }
 
 // tooOld reports a module needing go >= need under go running. setting is
@@ -116,12 +116,12 @@ func tooOld(target, need, running, setting, switchLine string) error {
 }
 
 func upstream(message string) error {
-	return fault.New(fault.CodeUpstreamError, message,
+	return fault.CodeUpstreamError.New(message,
 		"check the network and any proxy settings (GOPROXY, HTTPS_PROXY), then retry")
 }
 
 func unknown(target, message string) error {
-	return fault.New(fault.CodeUnknown, target+": "+message, unknownFix)
+	return fault.CodeUnknown.New(target+": "+message, unknownFix)
 }
 
 func nonEmpty(ss ...string) []string {

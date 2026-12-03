@@ -44,7 +44,7 @@ func Load(ctx context.Context, r gotool.Runner, path, query string) (Module, err
 	}
 	goRequires, err := goLine(d.GoMod)
 	if err != nil {
-		return Module{}, fault.New(fault.CodeUnknown, fmt.Sprintf("%s: reading go.mod: %v", at, err),
+		return Module{}, fault.CodeUnknown.New(fmt.Sprintf("%s: reading go.mod: %v", at, err),
 			"rerun with --debug for details").WithCause(err)
 	}
 	return Module{Path: d.Path, Version: d.Version, Manifest: m, GoRequires: goRequires}, nil

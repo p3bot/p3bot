@@ -84,6 +84,9 @@ func runWith(t *testing.T, env map[string]string, extend func(a *app, root *cobr
 		extend(a, root)
 	}
 	err := a.execute(context.Background(), root, args)
+	if err != nil && !fault.IsPrinted(err) {
+		t.Errorf("%v: error %v is not marked printed, so main would print it again", args, err)
+	}
 	return result{stdout.String(), stderr.String(), err, fault.ExitCode(err)}
 }
 
@@ -142,6 +145,9 @@ func requireDomainErrorEnvelope(t *testing.T, r result, code string, exit int) w
 	if r.exit != exit {
 		t.Errorf("exit = %d, want %d", r.exit, exit)
 	}
+	if !fault.IsPrinted(r.err) {
+		t.Errorf("error %v is not marked printed, so main would print it again", r.err)
+	}
 	if r.stderr != "" {
 		t.Errorf("stderr under --json = %q, want empty", r.stderr)
 	}
@@ -198,11 +204,11 @@ func TestForcedErrorsUnderJSON(t *testing.T) {
 		code  string
 		valid []string
 	}{
-		{"invalid color", []string{"--color=bogus", "--json"}, fault.CodeInvalidColor, []string{"auto", "always", "never"}},
-		{"unknown command", []string{"bogus", "--json"}, fault.CodeInvalidArgument, nil},
-		{"json before unknown flag", []string{"--json", "--bogus"}, fault.CodeInvalidArgument, nil},
-		{"json after unknown flag", []string{"--bogus", "--json"}, fault.CodeInvalidArgument, nil},
-		{"completion missing shell", []string{"completion", "--json"}, fault.CodeInvalidArgument, nil},
+		{"invalid color", []string{"--color=bogus", "--json"}, fault.CodeInvalidColor.String(), []string{"auto", "always", "never"}},
+		{"unknown command", []string{"bogus", "--json"}, fault.CodeInvalidArgument.String(), nil},
+		{"json before unknown flag", []string{"--json", "--bogus"}, fault.CodeInvalidArgument.String(), nil},
+		{"json after unknown flag", []string{"--bogus", "--json"}, fault.CodeInvalidArgument.String(), nil},
+		{"completion missing shell", []string{"completion", "--json"}, fault.CodeInvalidArgument.String(), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -234,7 +240,7 @@ func TestErrorEnvelopeEveryCommand(t *testing.T) {
 			append(slices.Clone(path), "--bogus", "--json"),
 			append(slices.Clone(path), "--json", "--bogus"),
 		} {
-			requireErrorEnvelope(t, runCLI(t, args...), fault.CodeInvalidArgument)
+			requireErrorEnvelope(t, runCLI(t, args...), fault.CodeInvalidArgument.String())
 		}
 	}
 }
@@ -294,9 +300,9 @@ func TestCompletionArguments(t *testing.T) {
 		args []string
 		code string
 	}{
-		{[]string{"completion"}, fault.CodeInputRequired},
-		{[]string{"completion", "bash", "zsh"}, fault.CodeInvalidArgument},
-		{[]string{"completion", "powershell"}, fault.CodeInvalidArgument},
+		{[]string{"completion"}, fault.CodeInputRequired.String()},
+		{[]string{"completion", "bash", "zsh"}, fault.CodeInvalidArgument.String()},
+		{[]string{"completion", "powershell"}, fault.CodeInvalidArgument.String()},
 	} {
 		r := runCLI(t, tt.args...)
 		if r.exit != 2 || !strings.Contains(r.stderr, tt.code) || !strings.Contains(r.stderr, "bash, zsh, fish") {
@@ -323,12 +329,12 @@ func TestConfigErrors(t *testing.T) {
 		t.Parallel()
 		env := testEnv(t, nil)
 		writeConfigFile(t, env, "bin_dir: \"")
-		requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.CodeConfigInvalid)
+		requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.CodeConfigInvalid.String())
 	})
 	t.Run("relative P3BOT_BIN_DIR", func(t *testing.T) {
 		t.Parallel()
 		env := testEnv(t, map[string]string{"P3BOT_BIN_DIR": "rel/bin"})
-		got := requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.CodeConfigInvalid)
+		got := requireErrorEnvelope(t, runWith(t, env, nil, "--json"), fault.CodeConfigInvalid.String())
 		if !strings.Contains(got.Error.Message, `"rel/bin"`) || !strings.Contains(got.Error.Message, "P3BOT_BIN_DIR") {
 			t.Errorf("message %q does not name the value and its source", got.Error.Message)
 		}
@@ -365,12 +371,12 @@ func TestCommandErrorsReachEnvelope(t *testing.T) {
 		fix     string
 		valid   []string
 	}{
-		{fault.New(fault.CodeUpstreamError, "proxy.golang.org: timeout", "p3bot install snag"), fault.CodeUpstreamError, 75, "proxy.golang.org: timeout", "p3bot install snag", nil},
-		{fmt.Errorf("installing tk: %w", fault.New(fault.CodeConflict, "modified", "p3bot doctor")), fault.CodeConflict, 5, "installing tk: modified", "p3bot doctor", nil},
-		{fault.New(fault.CodeInputRequired, "tool required", "p3bot install tk").WithValidValues("tk", "tkv"), fault.CodeInputRequired, 2, "tool required", "p3bot install tk", []string{"tk", "tkv"}},
+		{fault.CodeUpstreamError.New("proxy.golang.org: timeout", "p3bot install snag"), fault.CodeUpstreamError.String(), 75, "proxy.golang.org: timeout", "p3bot install snag", nil},
+		{fmt.Errorf("installing tk: %w", fault.CodeConflict.New("modified", "p3bot doctor")), fault.CodeConflict.String(), 5, "installing tk: modified", "p3bot doctor", nil},
+		{fault.CodeInputRequired.New("tool required", "p3bot install tk").WithValidValues("tk", "tkv"), fault.CodeInputRequired.String(), 2, "tool required", "p3bot install tk", []string{"tk", "tkv"}},
 		{codes.GoMissing.New("go not found on PATH", "install Go 1.27 or later"), codes.GoMissing.String(), 78, "go not found on PATH", "install Go 1.27 or later", nil},
 		{fmt.Errorf("snag: %w", codes.Timeout.New("timed out", "p3bot install snag --timeout 10m")), codes.Timeout.String(), 75, "snag: timed out", "p3bot install snag --timeout 10m", nil},
-		{errors.New("something unexpected"), fault.CodeUnknown, 1, "something unexpected", "rerun with --debug for details", nil},
+		{errors.New("something unexpected"), fault.CodeUnknown.String(), 1, "something unexpected", "rerun with --debug for details", nil},
 	}
 	for _, tt := range tests {
 		extend := func(_ *app, root *cobra.Command) {
@@ -454,7 +460,8 @@ func (l lines) RenderText(w io.Writer) error {
 	return nil
 }
 
-func TestCancelledRunRendersNothing(t *testing.T) {
+// A cancellation no signal caused is rendered like any other uncoded error.
+func TestCancelledWithoutSignal(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	a := newTestApp(testEnv(t, nil), &stdout, &stderr)
@@ -464,12 +471,8 @@ func TestCancelledRunRendersNothing(t *testing.T) {
 		cancel()
 		return cmd.Context().Err()
 	}})
-	if err := a.execute(ctx, root, []string{"wait", "--json"}); err == nil {
-		t.Fatal("want the cancellation error")
-	}
-	if stdout.Len() != 0 || stderr.Len() != 0 {
-		t.Errorf("cancelled run rendered output: stdout %q stderr %q", stdout.String(), stderr.String())
-	}
+	err := a.execute(ctx, root, []string{"wait", "--json"})
+	requireErrorEnvelope(t, result{stdout.String(), stderr.String(), err, fault.ExitCode(err)}, fault.CodeUnknown.String())
 }
 
 func TestFlagRequested(t *testing.T) {
@@ -555,8 +558,11 @@ func TestLostStdoutFailsRun(t *testing.T) {
 		if fault.ExitCode(err) != 1 {
 			t.Errorf("%v: exit %d (%v), want 1", args, fault.ExitCode(err), err)
 		}
-		if !strings.Contains(stderr.String(), "disk full") {
-			t.Errorf("%v: stderr %q does not explain the failure", args, stderr.String())
+		if !strings.Contains(stderr.String(), "disk full") || strings.Count(stderr.String(), "Error: ") != 1 {
+			t.Errorf("%v: stderr %q, want the failure explained once", args, stderr.String())
+		}
+		if !fault.IsPrinted(err) {
+			t.Errorf("%v: error %v is not marked printed", args, err)
 		}
 	}
 }

@@ -132,12 +132,12 @@ func TestDownloadFailures(t *testing.T) {
 		{
 			name: "unknown revision",
 			resp: gotooltest.Response{Exit: 1, Stdout: `{"Path":"github.com/p3bot/tk","Version":"v9.9.9","Error":"github.com/p3bot/tk@v9.9.9: invalid version: unknown revision v9.9.9"}`},
-			code: fault.CodeNotFound,
+			code: fault.CodeNotFound.String(),
 		},
 		{
 			name: "no matching versions",
 			resp: gotooltest.Response{Exit: 1, Stdout: `{"Path":"github.com/p3bot/tk","Version":"v1.99","Error":"module github.com/p3bot/tk: no matching versions for query \"v1.99\""}`},
-			code: fault.CodeNotFound,
+			code: fault.CodeNotFound.String(),
 		},
 		{
 			// Real output: go reports where the .mod is but returns no Dir.
@@ -159,27 +159,27 @@ func TestDownloadFailures(t *testing.T) {
 				Stdout: `{"Path":"github.com/p3bot/tk","Version":"v9.9.9","Error":"github.com/p3bot/tk@v9.9.9 requires go >= 1.99.0 (running go 1.27.1)"}`,
 				Stderr: "go: github.com/p3bot/tk@v9.9.9 requires go >= 1.99.0 (running go 1.27.1)\ngo: switching to go >= 1.99.0: module golang.org/toolchain: reading https://proxy.golang.org/golang.org/toolchain/@v/list: 502 Bad Gateway\n",
 			},
-			code: fault.CodeUpstreamError,
+			code: fault.CodeUpstreamError.String(),
 		},
 		{
 			name: "no JSON, message on stderr",
 			resp: gotooltest.Response{Exit: 1, Stderr: "go: unknown flag -json\n"},
-			code: fault.CodeUnknown,
+			code: fault.CodeUnknown.String(),
 		},
 		{
 			name: "success with unreadable output",
 			resp: gotooltest.Response{Stdout: "not json"},
-			code: fault.CodeUnknown,
+			code: fault.CodeUnknown.String(),
 		},
 		{
 			name: "success for another module",
 			resp: gotooltest.Response{Stdout: `{"Path":"github.com/p3bot/kagi","Version":"v0.3.0","Dir":"/d","GoMod":"/m"}`},
-			code: fault.CodeUnknown,
+			code: fault.CodeUnknown.String(),
 		},
 		{
 			name: "success without a directory",
 			resp: gotooltest.Response{Stdout: `{"Path":"github.com/p3bot/tk","Version":"v9.9.9","GoMod":"/m"}`},
-			code: fault.CodeUnknown,
+			code: fault.CodeUnknown.String(),
 		},
 	}
 	for _, tt := range tests {
@@ -209,13 +209,13 @@ func TestLatest(t *testing.T) {
 		t.Parallel()
 		g := gotooltest.New(t, gotooltest.Response{Exit: 1, Stderr: "go: module github.com/p3bot/tk: reading https://proxy.golang.org/github.com/p3bot/tk/@v/list: 429 Too Many Requests\n"})
 		_, err := runner(t, g).Latest(context.Background(), "github.com/p3bot/tk")
-		requireCode(t, err, fault.CodeRateLimited)
+		requireCode(t, err, fault.CodeRateLimited.String())
 	})
 	t.Run("invalid version reported", func(t *testing.T) {
 		t.Parallel()
 		g := gotooltest.New(t, gotooltest.Response{Stdout: `{"Path":"github.com/p3bot/tk","Version":"latest"}`})
 		_, err := runner(t, g).Latest(context.Background(), "github.com/p3bot/tk")
-		requireCode(t, err, fault.CodeUnknown)
+		requireCode(t, err, fault.CodeUnknown.String())
 	})
 }
 
@@ -319,7 +319,7 @@ func TestContext(t *testing.T) {
 		if !errors.Is(err, cause) {
 			t.Fatalf("error = %v, want the cancellation cause", err)
 		}
-		if p := fault.Payload(err); p.Code != fault.CodeUnknown {
+		if p := fault.Payload(err); p.Code != fault.CodeUnknown.String() {
 			t.Errorf("code = %s, want none", p.Code)
 		}
 	})
@@ -343,10 +343,10 @@ func TestInvalidInput(t *testing.T) {
 	r := runner(t, g)
 	for _, q := range []string{"", "v1 .0", "v1\n"} {
 		_, err := r.Download(context.Background(), "github.com/p3bot/tk", q)
-		requireCode(t, err, fault.CodeInvalidArgument)
+		requireCode(t, err, fault.CodeInvalidArgument.String())
 	}
 	_, err := r.Download(context.Background(), "-x", "v1.0.0")
-	requireCode(t, err, fault.CodeUnknown)
+	requireCode(t, err, fault.CodeUnknown.String())
 	if g.Ran() {
 		t.Error("go ran for invalid input")
 	}

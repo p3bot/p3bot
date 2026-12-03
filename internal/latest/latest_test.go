@@ -120,7 +120,7 @@ func TestGetFailureIsUnknown(t *testing.T) {
 		version string
 		err     error
 	}{
-		{"lookup failed", "", fault.New(fault.CodeUpstreamError, "connection refused", "retry")},
+		{"lookup failed", "", fault.CodeUpstreamError.New("connection refused", "retry")},
 		{"lookup answered nonsense", "latest", nil},
 	}
 	for _, tt := range tests {
@@ -161,7 +161,7 @@ func TestGetThroughGo(t *testing.T) {
 	r := gotool.Runner{Env: []string{"PATH=" + g.Path(), "TMPDIR=" + t.TempDir()}}
 	c := latest.Cache{Dir: dir, TTL: time.Hour, Lookup: r.Latest, Now: clock(t0.Add(2 * time.Hour))}
 	e, err := c.Get(context.Background(), mod)
-	if e.Known() || fault.Payload(err).Code != fault.CodeRateLimited {
+	if e.Known() || fault.Payload(err).Code != fault.CodeRateLimited.String() {
 		t.Fatalf("Get() = %+v, %v; want unknown and RATE_LIMITED", e, err)
 	}
 	if got := c.Cached(mod); got.Version != "v0.3.0" {

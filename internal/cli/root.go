@@ -19,11 +19,16 @@ installation, for people and AI agents. It never prompts.
 
 Results go to stdout; warnings, hints, and debug output go to stderr. With
 --json, stdout carries one envelope:
-  {"status":"ok","data":...,"warnings":[{"code","message","fix"}]}
-  {"status":"error","error":{"code","message","fix","transient","valid_values"}}
+  {"status":"ok","data":...,"warnings":[
+    {"code","message","fix","retry_after","details"}]}
+  {"status":"error","error":{"code","message","fix","transient",
+    "valid_values","retry_after","details"}}
+Optional fields are left out when empty: valid_values, retry_after, details,
+and a warning's fix.
 
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict,
-75 retry may help, 78 configuration, 130 interrupted.
+75 retry may help, 78 configuration, 130 interrupted (SIGINT),
+143 terminated (SIGTERM).
 
 Environment: P3BOT_DEBUG=1 turns on --debug and P3BOT_NO_INPUT=1 turns on
 --no-input. Each accepts 1, 0, true, false, yes, or no; any other value is a
@@ -152,7 +157,7 @@ func (a *app) newRoot() *cobra.Command {
 // P3BOT_NO_INPUT fails only those that resolve configuration.
 func (a *app) setup(cmd *cobra.Command, _ []string) error {
 	err := a.configure(a.flags)
-	if err != nil && (needsConfig(cmd) || fault.Payload(err).Code == fault.CodeInvalidColor) {
+	if err != nil && (needsConfig(cmd) || fault.Payload(err).Code == fault.CodeInvalidColor.String()) {
 		return err
 	}
 	a.log.Debug("run", "command", cmd.CommandPath(), "version", a.sys.version.Version, "revision", a.sys.version.Revision, "goos", a.sys.goos)

@@ -22,6 +22,18 @@ func TestDeclarations(t *testing.T) {
 	}
 }
 
+// fault.MustDomain does not detect a name declared twice.
+func TestDeclaredNamesAreUnique(t *testing.T) {
+	t.Parallel()
+	seen := make(map[string]bool)
+	for _, c := range declared {
+		if seen[c.String()] {
+			t.Errorf("%s is declared more than once", c)
+		}
+		seen[c.String()] = true
+	}
+}
+
 func TestNewCarriesExitCode(t *testing.T) {
 	t.Parallel()
 	for _, c := range declared {
@@ -40,7 +52,7 @@ func TestErrorPayloadInsideData(t *testing.T) {
 		Tool  string              `json:"tool"`
 		Error *fault.ErrorPayload `json:"error"`
 	}{
-		{"snag", fault.Payload(fault.New(fault.CodeRateLimited, "429", "retry"))},
+		{"snag", fault.Payload(fault.CodeRateLimited.New("429", "retry"))},
 		{"tk", fault.Payload(Timeout.New("timed out", "p3bot install tk --timeout 5m"))},
 		{"kagi", fault.Payload(BuildFailed.New("go build failed", "p3bot doctor").WithValidValues("a"))},
 	}

@@ -1,15 +1,15 @@
 // Package codes declares p3bot's domain error codes, each with its exit code.
 //
 // Canonical codes come from clikit's fault package. fault.MustDomain binds each
-// domain code to its exit code and fails at start on a canonical, repeated, or
-// invalid declaration.
+// domain code to its exit code and fails at start on a canonical or invalid
+// declaration. The package test rejects a repeated one.
 package codes
 
 import "github.com/p3bot/x/clikit/fault"
 
-var declared []fault.DomainCode
+var declared []fault.Code
 
-func declare(name string, exit int) fault.DomainCode {
+func declare(name string, exit int) fault.Code {
 	c := fault.MustDomain(name, exit)
 	declared = append(declared, c)
 	return c

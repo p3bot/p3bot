@@ -83,7 +83,7 @@ func (r Runner) run(ctx context.Context, extra []string, args ...string) (output
 	}
 	dir, err := os.MkdirTemp(tempParent(lookup(env, "TMPDIR")), "p3bot-go-")
 	if err != nil {
-		return output{}, fault.New(fault.CodeUnknown, "creating a working directory for go: "+err.Error(),
+		return output{}, fault.CodeUnknown.New("creating a working directory for go: "+err.Error(),
 			"check that the temporary directory is writable, or set TMPDIR").WithCause(err)
 	}
 	defer func() {
@@ -92,7 +92,7 @@ func (r Runner) run(ctx context.Context, extra []string, args ...string) (output
 		}
 	}()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(scratchMod), 0o644); err != nil {
-		return output{}, fault.New(fault.CodeUnknown, "writing a go.mod for go's working directory: "+err.Error(),
+		return output{}, fault.CodeUnknown.New("writing a go.mod for go's working directory: "+err.Error(),
 			"check that the temporary directory is writable, or set TMPDIR").WithCause(err)
 	}
 
@@ -120,7 +120,7 @@ func (r Runner) run(ctx context.Context, extra []string, args ...string) (output
 		return out, nil
 	}
 	if err != nil {
-		return output{}, fault.New(fault.CodeUnknown, fmt.Sprintf("running %s: %v", goBin, err), unknownFix).WithCause(err)
+		return output{}, fault.CodeUnknown.New(fmt.Sprintf("running %s: %v", goBin, err), unknownFix).WithCause(err)
 	}
 	return out, nil
 }
@@ -219,11 +219,11 @@ func (r Runner) Latest(ctx context.Context, path string) (string, error) {
 // either reaches go's command line.
 func target(path, query string) (string, error) {
 	if err := module.CheckPath(path); err != nil {
-		return "", fault.New(fault.CodeUnknown, fmt.Sprintf("invalid module path %q: %v", path, err),
+		return "", fault.CodeUnknown.New(fmt.Sprintf("invalid module path %q: %v", path, err),
 			"report this p3bot bug at https://github.com/p3bot/p3bot/issues").WithCause(err)
 	}
 	if query == "" || strings.ContainsFunc(query, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
-		return "", fault.New(fault.CodeInvalidArgument,
+		return "", fault.CodeInvalidArgument.New(
 			fmt.Sprintf("version %q for %s is empty or contains spaces or control characters", query, path),
 			"give a version such as v1.2.3, or leave it out for the latest")
 	}

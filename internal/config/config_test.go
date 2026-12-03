@@ -45,7 +45,7 @@ func requireConfigInvalid(t *testing.T, err error, contains ...string) {
 		t.Fatalf("error = %v, want *fault.Error", err)
 	}
 	p := fault.Payload(err)
-	if p.Code != fault.CodeConfigInvalid || p.Exit() != fault.ExitConfig {
+	if p.Code != fault.CodeConfigInvalid.String() || p.Exit() != fault.ExitConfig {
 		t.Fatalf("code %s exit %d, want CONFIG_INVALID 78", p.Code, p.Exit())
 	}
 	if p.Fix == "" {

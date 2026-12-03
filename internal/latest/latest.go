@@ -80,7 +80,7 @@ func (c Cache) Get(ctx context.Context, path string) (Entry, error) {
 	defer cancel()
 	version, err := c.Lookup(lookupCtx, path)
 	if err == nil && !semver.IsValid(version) {
-		err = fault.New(fault.CodeUnknown, fmt.Sprintf("latest version of %s is %q, not a semantic version", path, version),
+		err = fault.CodeUnknown.New(fmt.Sprintf("latest version of %s is %q, not a semantic version", path, version),
 			"rerun with --debug for details")
 	}
 	if err != nil {

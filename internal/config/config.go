@@ -214,7 +214,7 @@ func Resolve(env xdg.Env) (Config, error) {
 				fixes = append(fixes, p.fix)
 			}
 		}
-		return Config{}, fault.New(fault.CodeConfigInvalid, strings.Join(msgs, "; "), strings.Join(fixes, "; "))
+		return Config{}, fault.CodeConfigInvalid.New(strings.Join(msgs, "; "), strings.Join(fixes, "; "))
 	}
 	return c, nil
 }

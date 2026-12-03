@@ -47,15 +47,15 @@ func completionShell(args []string, jsonMode bool) (string, error) {
 	fix := "p3bot completion bash"
 	switch {
 	case jsonMode:
-		return "", fault.New(fault.CodeInvalidArgument, "completion prints a shell script and has no JSON output", fix)
+		return "", fault.CodeInvalidArgument.New("completion prints a shell script and has no JSON output", fix)
 	case len(args) == 0:
-		return "", fault.New(fault.CodeInputRequired, "shell required: "+strings.Join(completionShells, ", "), fix).
+		return "", fault.CodeInputRequired.New("shell required: "+strings.Join(completionShells, ", "), fix).
 			WithValidValues(completionShells...)
 	case len(args) > 1:
-		return "", fault.New(fault.CodeInvalidArgument, fmt.Sprintf("completion takes one shell, got %d arguments", len(args)), fix).
+		return "", fault.CodeInvalidArgument.New(fmt.Sprintf("completion takes one shell, got %d arguments", len(args)), fix).
 			WithValidValues(completionShells...)
 	case !slices.Contains(completionShells, args[0]):
-		return "", fault.New(fault.CodeInvalidArgument, fmt.Sprintf("unsupported shell %q", args[0]), fix).
+		return "", fault.CodeInvalidArgument.New(fmt.Sprintf("unsupported shell %q", args[0]), fix).
 			WithValidValues(completionShells...)
 	}
 	return args[0], nil

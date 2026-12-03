@@ -56,7 +56,7 @@ Layout:
 
 | Path | Holds |
 | --- | --- |
-| `cmd/p3bot/main.go` | Entry point, exactly `os.Exit(fault.ExitCode(interrupt.Run(cli.Execute)))` |
+| `cmd/p3bot/main.go` | Entry point, the three-line `main` from the x README: `interrupt.Run(cli.Execute)`, then `output.New(os.Stdout, os.Stderr, mode.Modes{}).Err`, then `os.Exit(fault.ExitCode(err))` |
 | `internal/cli` | Cobra tree, global flags, mode detection, and the error boundary. One app, tree, and `output.Output` per run, no package-level flag state |
 | `internal/codes` | p3bot's domain error codes, each declared once with its exit code. Imports only clikit |
 | `internal/config` | Bin dir and `config.cue` loading; tiers come from `clikit/xdg` |
@@ -67,7 +67,7 @@ Layout:
 | `internal/latest` | Latest-version lookups and their cache in the cache tier |
 | `internal/cueerr` | One-line rendering of CUE errors, shared by config and manifest |
 
-The clikit packages of the shared module `github.com/p3bot/x` own exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, atomic writes, and file locks (the lock package lands with `x-t8ys`). p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new x tag.
+The clikit packages of the shared module `github.com/p3bot/x` own exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, atomic writes, and file locks. p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new x tag.
 
 Keep the operational logic out of `internal/cli`. Operational packages import no Cobra, read the environment only through values passed in, and return coded errors; `internal/cli` renders them unchanged. A user interface beyond the CLI (a local web page served on `127.0.0.1`, or a desktop UI) may be added later and must reuse the same packages. A GUI toolkit that needs cgo is out.
 
@@ -77,14 +77,15 @@ The Go CLI design guide (`start get contexts:golang/design/cli`) is advisory. Ad
 
 - Results go to stdout. Warnings, hints, progress, and `--debug` logs go to stderr
 - Global flags: `--json`, `--quiet`, `--no-input`, `--color auto|always|never`, `--verbose`, `--debug`
-- `--json` puts one envelope on stdout: `{"status":"ok","data":...,"warnings":[...]}` or `{"status":"error","error":{"code","message","fix","transient","valid_values"}}`. Warnings ride in `warnings`. Next steps for a tool ride in a per-tool `next_commands` list in `data`, because the envelope's `next` is reserved for pagination cursors
+- `--json` puts one envelope on stdout: `{"status":"ok","data":...,"warnings":[...]}` or `{"status":"error","error":{"code","message","fix","transient","valid_values","retry_after","details"}}`. Optional fields are left out when empty: `valid_values`, `retry_after`, `details`, and a warning's `fix`. Warnings ride in `warnings`. Next steps for a tool ride in a per-tool `next_commands` list in `data`, because the envelope's `next` is reserved for pagination cursors
 - p3bot never prompts. Missing input is `INPUT_REQUIRED` (exit 2) with `valid_values`
-- A coded error is a clikit `*fault.Error` or any error implementing `Code() string`. Build a canonical one with `fault.New(fault.CodeX, message, fix)` and a domain one with `codes.X.New(message, fix)`, adding `WithValidValues` or `WithCause` as needed. Never pass a code string literal
-- Every error p3bot builds carries a non-empty message and fix. `fault.New` does not check this. Give each new error path a test that fails on an empty message or fix: in `internal/cli`, decode the envelope with `requireErrorEnvelope` for a canonical code, or `requireDomainErrorEnvelope` with the domain code's `Exit()` for a domain code; in an operational package, assert that the message and fix of `fault.Payload(err)` are non-empty. Wrapping a coded error with `%w` keeps its code and fix, and the added context shows in the rendered message
-- Canonical codes take their exit from clikit's table. Domain codes and their exits are declared once in `internal/codes` with `fault.MustDomain`, which fails at start on a canonical, duplicate, or invalid declaration; the package test adds p3bot's rule that no domain code exits 2. `transient` is derived from the exit: true exactly when it is 75
+- A coded error is a clikit `*fault.Error` or any error implementing `Code() string`. Build a canonical one with `fault.CodeX.New(message, fix)` and a domain one with `codes.X.New(message, fix)`, adding `WithValidValues` or `WithCause` as needed. Never pass a code string literal
+- Every error p3bot builds carries a non-empty message and fix. `New` does not check this. Give each new error path a test that fails on an empty message or fix: in `internal/cli`, decode the envelope with `requireErrorEnvelope` for a canonical code, or `requireDomainErrorEnvelope` with the domain code's `Exit()` for a domain code; in an operational package, assert that the message and fix of `fault.Payload(err)` are non-empty. Wrapping a coded error with `%w` keeps its code and fix, and the added context shows in the rendered message
+- Canonical codes take their exit from clikit's table. Domain codes and their exits are declared once in `internal/codes` with `fault.MustDomain`, which fails at start on a canonical or invalid declaration; the package tests fail on a code declared twice and on a domain code that exits 2. `transient` is derived from the exit: true exactly when it is 75
 - An error carried inside `data`, such as a per-tool outcome, is encoded as `*fault.ErrorPayload` from `fault.Payload(err)`, so it has the same shape and derived `transient` as the envelope's error
 - An error with no code renders as `UNKNOWN`, exit 1, with fix `rerun with --debug for details`. A parser failure renders as `INVALID_ARGUMENT` with fix `<command path> --help`. Exit 75 is a promise that retrying can help; use it only for recognised network, proxy, rate-limit, and timeout failures
-- A signal exits 128+signum (Ctrl-C is 130)
+- The error boundary (`app.execute`) prints every error it returns exactly once and marks it printed. `main` prints only an error that reaches it unprinted, which no current path does
+- A run that a signal interrupts exits 128+signum (Ctrl-C is 130), even when it succeeds. One that fails reports `INTERRUPTED`, with any failure other than the cancellation after the interrupt text. One that succeeds keeps its normal output and prints no error. A run cancelled without a signal is rendered like any other error
 
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict, 75 transient, 78 configuration.
 

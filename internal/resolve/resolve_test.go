@@ -87,7 +87,7 @@ func TestLoadFailures(t *testing.T) {
 		{"manifest missing", "", "module github.com/p3bot/tk\n\ngo 1.25.0\n", codes.ManifestMissing.String()},
 		{"manifest invalid", "schema: 1\n", "module github.com/p3bot/tk\n\ngo 1.25.0\n", codes.ManifestInvalid.String()},
 		{"manifest newer", "schema: 2\n", "module github.com/p3bot/tk\n\ngo 1.25.0\n", codes.ManifestInvalid.String()},
-		{"go.mod unreadable", validManifest, "module github.com/p3bot/tk\n\ngo {\n", fault.CodeUnknown},
+		{"go.mod unreadable", validManifest, "module github.com/p3bot/tk\n\ngo {\n", fault.CodeUnknown.String()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

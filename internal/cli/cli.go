@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/interrupt"
 	"github.com/p3bot/x/clikit/mode"
 	"github.com/p3bot/x/clikit/version"
 	"github.com/p3bot/x/clikit/xdg"
@@ -69,8 +70,10 @@ func (s system) xdgEnv() xdg.Env {
 }
 
 // Execute runs p3bot with the process arguments under ctx. Every error it
-// returns has been rendered and carries its exit code, except one caused by
-// ctx's cancellation, which renders nothing.
+// returns has been printed once, is marked printed, and carries its exit code.
+// A run that fails after a signal cancelled ctx reports INTERRUPTED.
+// interrupt.Run sets the 128+signum exit code for any run a signal interrupts,
+// successful ones included.
 func Execute(ctx context.Context) error {
 	return run(ctx, os.Args[1:], osSystem())
 }
@@ -94,25 +97,22 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 	if err == nil {
 		return nil
 	}
-	if ctx.Err() != nil {
-		return err
-	}
 	var coded fault.Coder
 	if u, ok := errors.AsType[*usageError](err); ok {
 		// Parsing stopped early, so the raw arguments decide the modes, and a
 		// usage error outranks any mode error.
 		_ = a.configure(a.rawFlags(args))
-		err = fault.New(fault.CodeInvalidArgument, u.Error(), u.cmd+" --help").WithCause(u)
+		err = fault.CodeInvalidArgument.New(u.Error(), u.cmd+" --help").WithCause(u)
 	} else if !errors.As(err, &coded) {
 		msg := err.Error()
 		if msg == "" {
 			msg = fmt.Sprintf("unclassified failure (%T)", err)
 		}
-		err = fault.New(fault.CodeUnknown, msg, "rerun with --debug for details").WithCause(err)
+		err = fault.CodeUnknown.New(msg, "rerun with --debug for details").WithCause(err)
 	}
+	err = interrupt.Outcome(ctx, err)
 	out := a.output()
-	p := fault.Payload(err)
-	a.log.Debug("command failed", "code", p.Code, "exit", p.Exit(), "error", err)
+	a.log.Debug("command failed", "code", fault.Payload(err).Code, "error", err)
 	return out.Err(err)
 }
 

@@ -10,7 +10,7 @@ import (
 
 func TestTools(t *testing.T) {
 	t.Parallel()
-	want := []string{"start", "agentdex", "tk", "tkv", "kagi", "snag", "webctl", "hotseat", "p3bot"}
+	want := []string{"start", "tk", "tkv", "kagi", "snag", "webctl", "hotseat", "p3bot"}
 	if got := Names(); !slices.Equal(got, want) {
 		t.Errorf("Names() = %v, want %v", got, want)
 	}

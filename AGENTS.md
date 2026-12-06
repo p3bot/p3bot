@@ -31,7 +31,6 @@ The embedded index in `internal/index` names each managed binary and its module.
 | Tool | Module |
 | --- | --- |
 | start | `github.com/p3bot/start` |
-| agentdex | `github.com/p3bot/agentdex` |
 | tk | `github.com/p3bot/tk` |
 | tkv | `github.com/p3bot/tk` |
 | kagi | `github.com/p3bot/kagi` |

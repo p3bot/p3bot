@@ -19,7 +19,6 @@ type Tool struct {
 
 var tools = []Tool{
 	{"start", "github.com/p3bot/start"},
-	{"agentdex", "github.com/p3bot/agentdex"},
 	{"tk", "github.com/p3bot/tk"},
 	{"tkv", "github.com/p3bot/tk"},
 	{"kagi", "github.com/p3bot/kagi"},

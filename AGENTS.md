@@ -4,15 +4,18 @@ Guidance for AI agents working in this repository. `p3bot` is the first p3bot to
 
 ## Status
 
-The module is scaffolded with the CLI foundations. Commands that exist:
+Commands that exist:
 
 | Command | Behaviour |
 | --- | --- |
 | `p3bot` | Prints help. Resolves configuration first, so a broken config exits 78 |
 | `p3bot --version` | Version from build info through `clikit/version`, `dev` when none is recorded; p3bot has no ldflags variable |
 | `p3bot completion bash\|zsh\|fish` | Completion script on stdout. Ignores configuration |
+| `p3bot install <tool>[@version]...\|--all [--timeout 10m]` | Installs tools as transactions, records each binary, and checks each against `PATH`. A recorded intact tool is `existing` offline. Claims the running p3bot when the bootstrap `go install` put it in the bin dir |
 
-The accepted design is `p3bot-x6fh` in the tk board (`tk design get p3bot-x6fh`). Install, update, uninstall, list, get, env, doctor, skill, and quickstart land in later tickets, and each adds its command to the table above.
+The accepted design is `p3bot-x6fh` in the tk board (`tk design get p3bot-x6fh`). Update, uninstall, list, get, env, doctor, skill, and quickstart land in later tickets, and each adds its command to the table above.
+
+Every command that resolves configuration runs the start-of-command path check for p3bot itself and declares in its `p3bot.access` annotation whether it is `read-only` or `mutating`; `TestCommandsDeclareAccess` fails on one that does not. A read-only command warns when a p3bot other than the recorded one runs, the record is invalid, or it holds only an unfinished first install; a mutating command refuses, except that installing p3bot settles an unfinished first install. `completion`, help, and `--version` skip the check.
 
 Settled decisions:
 
@@ -66,6 +69,14 @@ Layout:
 | `internal/resolve` | A module at a version: resolved version, manifest, and `go.mod` requirement |
 | `internal/latest` | Latest-version lookups and their cache in the cache tier |
 | `internal/cueerr` | One-line rendering of CUE errors, shared by config and manifest |
+| `internal/binfo` | A binary's Go build info, the only evidence of what it is; `binfotest` writes minimal ELF files with chosen build info |
+| `internal/record` | Ownership records in the state tier, the state lock, and each binary's state on disk (`Inspect`) |
+| `internal/txn` | The transaction: staging, build, verification, commit with undo, settling a pending change, the staging sweep, and the bootstrap claim |
+| `internal/install` | The install command's logic: request parsing, the per-module state table, sibling version rules, and hints |
+| `internal/report` | Per-tool outcomes and the exit roll-up for commands that act on several tools |
+| `internal/pathcheck` | What `PATH` runs for a tool, compared with the recorded file |
+| `internal/deps` | Runtime dependency detection, reported as warnings |
+| `internal/shellquote` | Shell quoting for commands printed in fixes |
 
 The clikit packages of the shared module `github.com/p3bot/x` own exit codes, error and warning payloads, the canonical code table, output and the envelope, runtime modes and colour, signal exit codes, the duration grammar, version, XDG directories, atomic writes, and file locks. p3bot keeps no copy of any of them; a gap in clikit is fixed in `x` and released with a new x tag.
 
@@ -77,7 +88,7 @@ The Go CLI design guide (`start get contexts:golang/design/cli`) is advisory. Ad
 
 - Results go to stdout. Warnings, hints, progress, and `--debug` logs go to stderr
 - Global flags: `--json`, `--quiet`, `--no-input`, `--color auto|always|never`, `--verbose`, `--debug`
-- `--json` puts one envelope on stdout: `{"status":"ok","data":...,"warnings":[...]}` or `{"status":"error","error":{"code","message","fix","transient","valid_values","retry_after","details"}}`. Optional fields are left out when empty: `valid_values`, `retry_after`, `details`, and a warning's `fix`. Warnings ride in `warnings`. Next steps for a tool ride in a per-tool `next_commands` list in `data`, because the envelope's `next` is reserved for pagination cursors
+- `--json` puts one envelope on stdout: `{"status":"ok","data":...,"warnings":[...]}` or `{"status":"error","error":{"code","message","fix","transient","valid_values","retry_after","details"},"data":...,"warnings":[...]}`. Optional fields are left out when empty: `valid_values`, `retry_after`, `details`, a warning's `fix`, and an error's `data` and `warnings`. Warnings ride in `warnings`, including those from the start-of-command check. A command that acts on several tools returns its failure through `fault.WithResult`, so `data` holds every tool's result as `{"tools":[{"tool","status","version","path","error","next_commands"}]}`; it never calls `Output` itself. Next steps for a tool ride in a per-tool `next_commands` list in `data`, because the envelope's `next` is reserved for pagination cursors
 - p3bot never prompts. Missing input is `INPUT_REQUIRED` (exit 2) with `valid_values`
 - A coded error is a clikit `*fault.Error` or any error implementing `Code() string`. Build a canonical one with `fault.CodeX.New(message, fix)` and a domain one with `codes.X.New(message, fix)`, adding `WithValidValues` or `WithCause` as needed. Never pass a code string literal
 - Every error p3bot builds carries a non-empty message and fix. `New` does not check this. Give each new error path a test that fails on an empty message or fix: in `internal/cli`, decode the envelope with `requireErrorEnvelope` for a canonical code, or `requireDomainErrorEnvelope` with the domain code's `Exit()` for a domain code; in an operational package, assert that the message and fix of `fault.Payload(err)` are non-empty. Wrapping a coded error with `%w` keeps its code and fix, and the added context shows in the rendered message

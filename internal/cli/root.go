@@ -2,6 +2,7 @@ package cli
 
 import (
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,14 +18,16 @@ import (
 const rootLong = `p3bot manages the p3bot command-line tools and reports problems with their
 installation, for people and AI agents. It never prompts.
 
-Results go to stdout; warnings, hints, and debug output go to stderr. With
---json, stdout carries one envelope:
+Results go to stdout; warnings, hints, progress, and debug output go to
+stderr. With --json, stdout carries one envelope:
   {"status":"ok","data":...,"warnings":[
     {"code","message","fix","retry_after","details"}]}
   {"status":"error","error":{"code","message","fix","transient",
-    "valid_values","retry_after","details"}}
+    "valid_values","retry_after","details"},"data":...,"warnings":[...]}
 Optional fields are left out when empty: valid_values, retry_after, details,
-and a warning's fix.
+and a warning's fix. An error carries data and warnings when a command that
+acts on several tools failed for some of them: data then holds every tool's
+result, each failed one with its own error.
 
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict,
 75 retry may help, 78 configuration, 130 interrupted (SIGINT),
@@ -42,6 +45,15 @@ path) and version_cache_ttl (such as 1h).`
 
 // skipConfig marks a command that must work with a broken configuration.
 const skipConfig = "p3bot.skip-config"
+
+// access is the annotation every command that resolves configuration sets
+// to readOnly or mutating. It decides how the start-of-command path check
+// treats a p3bot other than the recorded one.
+const (
+	access   = "p3bot.access"
+	readOnly = "read-only"
+	mutating = "mutating"
+)
 
 type globalFlags struct {
 	json    bool
@@ -66,6 +78,12 @@ type app struct {
 	out    *output.Output
 	log    *slog.Logger
 	cfg    config.Config
+	// self is what the start-of-command path check found for p3bot.
+	self selfCheck
+	// warnings join the run's reply: its envelope under --json.
+	warnings []fault.WarningPayload
+	// hints are written after the run's reply, so they follow its result.
+	hints []string
 }
 
 func newApp(sys system) *app {
@@ -117,6 +135,7 @@ func (a *app) newRoot() *cobra.Command {
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		Args:              usageArgs(cobra.NoArgs),
+		Annotations:       map[string]string{access: readOnly},
 		PersistentPreRunE: a.setup,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
@@ -129,7 +148,7 @@ func (a *app) newRoot() *cobra.Command {
 	pf.BoolVar(&a.flags.quiet, "quiet", false, "Drop warnings and hints from stderr")
 	pf.BoolVar(&a.flags.noInput, "no-input", false, "Never prompt (p3bot never prompts; accepted for consistency)")
 	pf.StringVar(&a.flags.color, "color", mode.ColorAuto, "Colour on stderr: auto, always, never")
-	pf.BoolVar(&a.flags.verbose, "verbose", false, "Add detail to stdout")
+	pf.BoolVar(&a.flags.verbose, "verbose", false, "Show more detail, such as go's build log, on stderr")
 	pf.BoolVar(&a.flags.debug, "debug", false, "Diagnostic logging on stderr")
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return &usageError{cmd: cmd.CommandPath(), err: err}
@@ -143,19 +162,19 @@ func (a *app) newRoot() *cobra.Command {
 		defaultHelp(c, args)
 		c.SetOut(prev)
 		// A failed write is kept by the sticky stdout and fails the run.
-		_ = a.output().Data(helpResult{Help: b.String()})
+		_ = a.data(helpResult{Help: b.String()})
 	})
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd())
+	root.AddCommand(a.newCompletionCmd(), a.newInstallCmd())
 	return root
 }
 
 // setup detects the modes and resolves configuration before any command
 // runs. An invalid --color fails every command; a malformed P3BOT_DEBUG or
 // P3BOT_NO_INPUT fails only those that resolve configuration.
-func (a *app) setup(cmd *cobra.Command, _ []string) error {
+func (a *app) setup(cmd *cobra.Command, args []string) error {
 	err := a.configure(a.flags)
 	if err != nil && (needsConfig(cmd) || fault.Payload(err).Code == fault.CodeInvalidColor.String()) {
 		return err
@@ -179,7 +198,41 @@ func (a *app) setup(cmd *cobra.Command, _ []string) error {
 		"cache", cfg.Dirs.Cache,
 		"version_cache_ttl", duration.Format(cfg.VersionCacheTTL),
 	)
-	return nil
+	return a.checkSelf(cmd, args)
+}
+
+// data writes the run's successful reply with the queued warnings.
+func (a *app) data(v any, warnings ...fault.WarningPayload) error {
+	w := append(slices.Clone(a.warnings), warnings...)
+	a.warnings = nil
+	return a.output().Data(v, w...)
+}
+
+// withWarnings returns err carrying the queued warnings, ahead of any it
+// already carries, so a failed run's reply holds them too.
+func (a *app) withWarnings(err error) error {
+	if len(a.warnings) == 0 {
+		return err
+	}
+	v, w, _ := fault.Result(err)
+	err = fault.WithResult(err, v, append(slices.Clone(a.warnings), w...)...)
+	a.warnings = nil
+	return err
+}
+
+// hint queues msg to follow the run's reply.
+func (a *app) hint(msg string) { a.hints = append(a.hints, msg) }
+
+// flushNotes writes any warning no reply carried, then the hints.
+func (a *app) flushNotes() {
+	out := a.output()
+	for _, w := range a.warnings {
+		out.Warning(w)
+	}
+	for _, h := range a.hints {
+		out.Hint(h)
+	}
+	a.warnings, a.hints = nil, nil
 }
 
 func needsConfig(cmd *cobra.Command) bool {

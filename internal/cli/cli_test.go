@@ -25,6 +25,10 @@ import (
 
 const testVersion = "v1.2.3"
 
+// selfHint follows the reply of every command that resolves configuration
+// while p3bot has no record.
+const selfHint = "Hint: p3bot did not install this p3bot, so it cannot update itself: p3bot install p3bot\n"
+
 type result struct {
 	stdout string
 	stderr string
@@ -67,7 +71,16 @@ func testSystem(env map[string]string, stdout, stderr io.Writer) system {
 			return env["HOME"], nil
 		},
 		goos:    "linux",
+		goarch:  "amd64",
 		version: version.Info{Version: testVersion},
+		environ: func() []string {
+			var out []string
+			for k, v := range env {
+				out = append(out, k+"="+v)
+			}
+			return out
+		},
+		executable: func() (string, error) { return "", errors.New("the running executable is unknown in tests") },
 	}
 }
 
@@ -184,7 +197,13 @@ func TestHelp(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{}, {"--help"}, {"help"}} {
 		r := runCLI(t, args...)
-		if r.err != nil || !strings.Contains(r.stdout, "Usage:") || r.stderr != "" {
+		// Bare p3bot resolves configuration, so it runs the path check for
+		// p3bot itself; help does not.
+		wantStderr := ""
+		if len(args) == 0 {
+			wantStderr = selfHint
+		}
+		if r.err != nil || !strings.Contains(r.stdout, "Usage:") || r.stderr != wantStderr {
 			t.Errorf("%v: stdout %q stderr %q err %v", args, r.stdout, r.stderr, r.err)
 		}
 		r = runCLI(t, append(args, "--json")...)
@@ -410,7 +429,7 @@ func TestData(t *testing.T) {
 	warning := fault.WarningPayload{Code: fault.WarningAlreadyDeleted, Message: "tk was already removed", Fix: "p3bot list"}
 	cmd := func(data any) func(*app, *cobra.Command) {
 		return func(a *app, root *cobra.Command) {
-			root.AddCommand(&cobra.Command{Use: "probe", RunE: func(*cobra.Command, []string) error {
+			root.AddCommand(&cobra.Command{Use: "probe", Annotations: map[string]string{skipConfig: ""}, RunE: func(*cobra.Command, []string) error {
 				return a.out.Data(data, warning)
 			}})
 		}

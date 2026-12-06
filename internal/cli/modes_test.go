@@ -121,7 +121,7 @@ func interruptedRun(t *testing.T, sig syscall.Signal, work func(context.Context)
 	var stdout, stderr bytes.Buffer
 	a := newTestApp(testEnv(t, nil), &stdout, &stderr)
 	root := a.newRoot()
-	root.AddCommand(&cobra.Command{Use: "wait", RunE: func(cmd *cobra.Command, _ []string) error {
+	root.AddCommand(&cobra.Command{Use: "wait", Annotations: map[string]string{skipConfig: ""}, RunE: func(cmd *cobra.Command, _ []string) error {
 		if err := syscall.Kill(syscall.Getpid(), sig); err != nil {
 			return err
 		}

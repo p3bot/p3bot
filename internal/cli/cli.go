@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/clikit/interrupt"
@@ -30,21 +31,29 @@ type system struct {
 	stderrTTY bool
 	homeDir   func() (string, error)
 	goos      string
+	goarch    string
 	version   version.Info
+	// environ is the whole environment, which go runs with.
+	environ func() []string
+	// executable is the running binary's path.
+	executable func() (string, error)
 }
 
 func osSystem() system {
 	m, d := mode.ProcessEnv(), xdg.ProcessEnv()
 	return system{
-		stdout:    os.Stdout,
-		stderr:    os.Stderr,
-		lookupEnv: m.LookupEnv,
-		stdinTTY:  m.StdinTerminal,
-		stdoutTTY: m.StdoutTerminal,
-		stderrTTY: m.StderrTerminal,
-		homeDir:   d.HomeDir,
-		goos:      d.GOOS,
-		version:   version.Resolve(""),
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		lookupEnv:  m.LookupEnv,
+		stdinTTY:   m.StdinTerminal,
+		stdoutTTY:  m.StdoutTerminal,
+		stderrTTY:  m.StderrTerminal,
+		homeDir:    d.HomeDir,
+		goos:       d.GOOS,
+		goarch:     runtime.GOARCH,
+		version:    version.Resolve(""),
+		environ:    os.Environ,
+		executable: os.Executable,
 	}
 }
 
@@ -89,12 +98,13 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 	root.SetErr(a.sys.stderr)
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil && versionRequested(cmd) {
-		err = a.output().Data(versionResult{Version: cmd.Version})
+		err = a.data(versionResult{Version: cmd.Version})
 	}
 	if err == nil && a.stdout.err != nil {
 		err = fmt.Errorf("writing to stdout: %w", a.stdout.err)
 	}
 	if err == nil {
+		a.flushNotes()
 		return nil
 	}
 	var coded fault.Coder
@@ -110,10 +120,12 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 		}
 		err = fault.CodeUnknown.New(msg, "rerun with --debug for details").WithCause(err)
 	}
-	err = interrupt.Outcome(ctx, err)
+	err = a.withWarnings(interrupt.Outcome(ctx, err))
 	out := a.output()
 	a.log.Debug("command failed", "code", fault.Payload(err).Code, "error", err)
-	return out.Err(err)
+	err = out.Err(err)
+	a.flushNotes()
+	return err
 }
 
 // versionRequested reports whether Cobra handled --version for cmd. Help

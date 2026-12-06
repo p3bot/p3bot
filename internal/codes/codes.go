@@ -27,8 +27,15 @@ var (
 	ManifestInvalid     = declare("MANIFEST_INVALID", fault.ExitFailure)
 	RecordInvalid       = declare("RECORD_INVALID", fault.ExitFailure)
 	BuildFailed         = declare("BUILD_FAILED", fault.ExitFailure)
+	BuildMismatch       = declare("BUILD_MISMATCH", fault.ExitFailure)
 	SkillCheckFailed    = declare("SKILL_CHECK_FAILED", fault.ExitFailure)
 	ServiceCheckFailed  = declare("SERVICE_CHECK_FAILED", fault.ExitFailure)
 	ProblemsFound       = declare("PROBLEMS_FOUND", fault.ExitFailure)
 	PartialFailure      = declare("PARTIAL_FAILURE", fault.ExitFailure)
+)
+
+// Warning codes. A warning never changes the exit code of its run.
+const (
+	// DependencyMissing is a runtime dependency that was not found.
+	DependencyMissing = "DEPENDENCY_MISSING"
 )

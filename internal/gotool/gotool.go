@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -26,6 +27,7 @@ import (
 	"github.com/p3bot/x/clikit/fault"
 
 	"github.com/p3bot/p3bot/internal/codes"
+	"github.com/p3bot/p3bot/internal/pathcheck"
 )
 
 // pinned are set on every invocation, after the caller's environment and
@@ -52,6 +54,9 @@ type Runner struct {
 	Env []string
 	// Log receives one debug record per command. Nil discards.
 	Log *slog.Logger
+	// Verbose, when set, receives a copy of everything go writes to stderr,
+	// such as the build log, as it is written.
+	Verbose io.Writer
 }
 
 // output is what a finished go command wrote. exited is set when go ran and
@@ -102,6 +107,9 @@ func (r Runner) run(ctx context.Context, extra []string, args ...string) (output
 	cmd.Env = env
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	if r.Verbose != nil {
+		cmd.Stderr = io.MultiWriter(&stderr, r.Verbose)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = waitDelay
@@ -215,6 +223,50 @@ func (r Runner) Latest(ctx context.Context, path string) (string, error) {
 	return m.Version, nil
 }
 
+// Build is one go install of packages from a single module version.
+type Build struct {
+	Module  string
+	Version string
+	// Packages are import paths inside Module.
+	Packages []string
+	// GOBIN is the directory go writes the binaries to.
+	GOBIN string
+	// GOOS and GOARCH pin the platform, so a GOOS or GOARCH in the caller's
+	// environment cannot build a binary for another machine.
+	GOOS, GOARCH string
+}
+
+// Install runs go install for b with cgo off. A failure is classified from
+// go's text: only a recognised compile failure is BUILD_FAILED.
+func (r Runner) Install(ctx context.Context, b Build) error {
+	at, err := target(b.Module, b.Version)
+	if err != nil {
+		return err
+	}
+	if len(b.Packages) == 0 || !filepath.IsAbs(b.GOBIN) || b.GOOS == "" || b.GOARCH == "" {
+		return unknown(at, fmt.Sprintf("incomplete build request: packages %q, GOBIN %q, platform %s/%s", b.Packages, b.GOBIN, b.GOOS, b.GOARCH))
+	}
+	args := []string{"install"}
+	for _, p := range b.Packages {
+		if p != b.Module && !strings.HasPrefix(p, b.Module+"/") {
+			return unknown(at, fmt.Sprintf("package %q is not inside module %s", p, b.Module))
+		}
+		if err := module.CheckImportPath(p); err != nil {
+			return unknown(at, fmt.Sprintf("invalid package path %q: %v", p, err))
+		}
+		args = append(args, p+"@"+b.Version)
+	}
+	extra := []string{"GOBIN=" + b.GOBIN, "CGO_ENABLED=0", "GOOS=" + b.GOOS, "GOARCH=" + b.GOARCH}
+	out, err := r.run(ctx, extra, args...)
+	if err != nil {
+		return err
+	}
+	if out.exited {
+		return classify(at, "", string(out.stderr))
+	}
+	return nil
+}
+
 // target validates a module path and version query at the boundary, before
 // either reaches go's command line.
 func target(path, query string) (string, error) {
@@ -246,8 +298,7 @@ func lookGo(pathList string) (string, error) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
-		p := filepath.Join(dir, "go")
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+		if p := filepath.Join(dir, "go"); pathcheck.Runnable(p) {
 			return p, nil
 		}
 	}

@@ -3,6 +3,7 @@ package gotool
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/p3bot/x/clikit/fault"
@@ -38,59 +39,88 @@ var (
 	// goTooOld ends with "; GOTOOLCHAIN=<value>" when that setting forbade
 	// switching; without it, go tried to switch and failed.
 	goTooOld     = regexp.MustCompile(`requires go >= (\S+) \(running go ([^;)\s]+)(?:; GOTOOLCHAIN=([^)]+))?\)`)
-	switchFailed = regexp.MustCompile(`(?m)^go: switching to go >= .*$`)
+	switchFailed = regexp.MustCompile(`^go: switching to go >= .*$`)
 	// buildHeader is the "# package" line go prints before compiler or
 	// linker output.
-	buildHeader = regexp.MustCompile(`(?m)^# \S+$`)
+	buildHeader = regexp.MustCompile(`^# \S+$`)
 )
 
 const unknownFix = "rerun with --debug for details"
 
-// classify turns a failed go command for target (module@query) into a coded
-// error. goErr is the Error field go reported, when it reported one, and
-// stderr is what go wrote there. Network and rate-limit text wins wherever it
-// appears, so a failed toolchain switch explained on stderr is transient.
-func classify(target, goErr, stderr string) error {
-	text := strings.TrimSpace(strings.Join(nonEmpty(goErr, stderr), "\n"))
-	if text == "" {
-		text = "go failed with no message"
-	}
-	message := text
-	if !strings.HasPrefix(message, "go: ") {
-		message = "go: " + message
-	}
+// evidence is what the rules found in go's text. Every rule matches within one
+// line, so each line is checked as go writes it and the text need not be kept.
+type evidence struct {
+	rateLimited, serverError, network, notFound, build bool
+	// tooOldMatch is need, running, and setting from the first goTooOld line.
+	tooOldMatch []string
+	switchLine  string
+}
 
-	statuses := proxyStatus.FindAllStringSubmatch(text, -1)
-	for _, m := range statuses {
-		if m[1] == "429" {
-			return fault.CodeRateLimited.New(message, "wait a few minutes, then retry")
+// check records what the rules find in one line.
+func (e *evidence) check(line string) {
+	for _, m := range proxyStatus.FindAllStringSubmatch(line, -1) {
+		e.rateLimited = e.rateLimited || m[1] == "429"
+		e.serverError = e.serverError || m[1][0] == '5'
+	}
+	e.network = e.network || slices.ContainsFunc(networkText, func(s string) bool { return strings.Contains(line, s) })
+	if e.tooOldMatch == nil {
+		if m := goTooOld.FindStringSubmatch(line); m != nil {
+			e.tooOldMatch = m[1:]
 		}
 	}
-	for _, m := range statuses {
-		if m[1][0] == '5' {
-			return upstream(message)
-		}
-	}
-	for _, s := range networkText {
-		if strings.Contains(text, s) {
-			return upstream(message)
-		}
-	}
-
-	if m := goTooOld.FindStringSubmatch(text); m != nil {
-		return tooOld(target, m[1], m[2], m[3], switchFailed.FindString(text))
+	if e.switchLine == "" {
+		e.switchLine = switchFailed.FindString(line)
 	}
 	// go says a version does not exist in one of two ways: "unknown
 	// revision" for an exact version or a name with no tag, and "no matching
 	// versions for query" for a prefix or range such as v1.99 that matches no
 	// tag. A bare "invalid version" is not enough: go puts it in front of
 	// network and authentication failures too.
-	if strings.Contains(text, "unknown revision") || strings.Contains(text, "no matching versions for query") {
+	e.notFound = e.notFound || strings.Contains(line, "unknown revision") || strings.Contains(line, "no matching versions for query")
+	e.build = e.build || buildHeader.MatchString(line)
+}
+
+// then is e followed by later: a first match comes from e when e has one.
+func (e evidence) then(later evidence) evidence {
+	if e.tooOldMatch == nil {
+		e.tooOldMatch = later.tooOldMatch
+	}
+	if e.switchLine == "" {
+		e.switchLine = later.switchLine
+	}
+	e.rateLimited = e.rateLimited || later.rateLimited
+	e.serverError = e.serverError || later.serverError
+	e.network = e.network || later.network
+	e.notFound = e.notFound || later.notFound
+	e.build = e.build || later.build
+	return e
+}
+
+// classify turns a failed go command for target (module@query) into a coded
+// error from what go said. Network and rate-limit text wins wherever it
+// appears, so a failed toolchain switch explained on stderr is transient.
+func classify(target string, said goText) error {
+	message := said.text.excerpt()
+	if message == "" {
+		message = "go failed with no message"
+	}
+	if !strings.HasPrefix(message, "go: ") {
+		message = "go: " + message
+	}
+
+	e := said.ev
+	switch {
+	case e.rateLimited:
+		return fault.CodeRateLimited.New(message, "wait a few minutes, then retry")
+	case e.serverError, e.network:
+		return upstream(message)
+	case e.tooOldMatch != nil:
+		return tooOld(target, e.tooOldMatch[0], e.tooOldMatch[1], e.tooOldMatch[2], e.switchLine)
+	case e.notFound:
 		path, query, _ := strings.Cut(target, "@")
 		return fault.CodeNotFound.New(fmt.Sprintf("%s has no version %s: %s", path, query, message),
 			"list the available versions with: go list -m -versions "+path)
-	}
-	if buildHeader.MatchString(text) {
+	case e.build:
 		return codes.BuildFailed.New("building "+target+" failed: "+message,
 			"rerun with --verbose for go's build log, and report the failure to the tool's maintainers")
 	}
@@ -122,14 +152,4 @@ func upstream(message string) error {
 
 func unknown(target, message string) error {
 	return fault.CodeUnknown.New(target+": "+message, unknownFix)
-}
-
-func nonEmpty(ss ...string) []string {
-	var out []string
-	for _, s := range ss {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }

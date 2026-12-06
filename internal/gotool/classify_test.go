@@ -75,6 +75,31 @@ const (
 	fixGitOldCurl     = "fatal: unable to access 'https://github.com/p3bot/tk/': Couldn't connect to server"
 )
 
+// classifyFixture classifies goErr, as go mod download's Error field, and
+// stderr the way Download does.
+func classifyFixture(target, goErr, stderr string) error {
+	return classify(target, joinText(scanText(goErr), scanText(stderr)))
+}
+
+// fixtureMessage is the message classify built before go's text was bounded:
+// both texts, trimmed and joined, with go's prefix.
+func fixtureMessage(goErr, stderr string) string {
+	var parts []string
+	for _, s := range []string{goErr, stderr} {
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	text := strings.Join(parts, "\n")
+	if text == "" {
+		text = "go failed with no message"
+	}
+	if !strings.HasPrefix(text, "go: ") {
+		text = "go: " + text
+	}
+	return text
+}
+
 func TestClassify(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -133,7 +158,7 @@ func TestClassify(t *testing.T) {
 			if target == "" {
 				target = "example.com/new@v1.0.0"
 			}
-			p := fault.Payload(classify(target, tt.goErr, tt.stderr))
+			p := fault.Payload(classifyFixture(target, tt.goErr, tt.stderr))
 			if p.Code != tt.code {
 				t.Fatalf("code = %s, want %s (message %q)", p.Code, tt.code, p.Message)
 			}
@@ -148,6 +173,9 @@ func TestClassify(t *testing.T) {
 				if first, _, _ := strings.Cut(strings.TrimPrefix(text, "go: "), "\n"); !strings.Contains(p.Message, first) {
 					t.Errorf("message %q does not carry go's text %q", p.Message, first)
 				}
+			}
+			if tt.code != codes.GoTooOld.String() && !strings.HasSuffix(p.Message, fixtureMessage(tt.goErr, tt.stderr)) {
+				t.Errorf("message %q does not end with go's whole text %q", p.Message, fixtureMessage(tt.goErr, tt.stderr))
 			}
 			if !reflect.DeepEqual(p.Details, tt.details) {
 				t.Errorf("details = %v, want %v", p.Details, tt.details)
@@ -169,7 +197,7 @@ func TestClassifyExits(t *testing.T) {
 		{fixGitAuth, fault.ExitFailure},
 	}
 	for _, tt := range tests {
-		if got := fault.ExitCode(classify("github.com/p3bot/tk@v9.9.9", tt.goErr, "")); got != tt.exit {
+		if got := fault.ExitCode(classifyFixture("github.com/p3bot/tk@v9.9.9", tt.goErr, "")); got != tt.exit {
 			t.Errorf("exit for %q = %d, want %d", tt.goErr, got, tt.exit)
 		}
 	}
@@ -215,7 +243,7 @@ func TestClassifyTooOldAdvice(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			p := fault.Payload(classify("example.com/new@v1.0.0", tt.goErr, tt.stderr))
+			p := fault.Payload(classifyFixture("example.com/new@v1.0.0", tt.goErr, tt.stderr))
 			if p.Code != codes.GoTooOld.String() {
 				t.Fatalf("code = %s, want GO_TOO_OLD", p.Code)
 			}

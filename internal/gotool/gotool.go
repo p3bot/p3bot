@@ -7,7 +7,6 @@
 package gotool
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,15 +54,28 @@ type Runner struct {
 	// Log receives one debug record per command. Nil discards.
 	Log *slog.Logger
 	// Verbose, when set, receives a copy of everything go writes to stderr,
-	// such as the build log, as it is written.
+	// such as the build log, as it is written. A write to it that fails
+	// stops the copy for that command and changes nothing else.
 	Verbose io.Writer
 }
 
 // output is what a finished go command wrote. exited is set when go ran and
-// exited non-zero.
+// exited non-zero. stdoutOver is set when go wrote more than stdoutMax to
+// stdout; stdout is then empty, and a caller that parses stdout reports
+// overflow instead.
 type output struct {
-	stdout, stderr []byte
-	exited         bool
+	what       string
+	stdout     []byte
+	stderr     goText
+	exited     bool
+	stdoutOver bool
+}
+
+// overflow is the error for a stdout too large to parse.
+func (o output) overflow() error {
+	return fault.CodeUnknown.New(
+		fmt.Sprintf("%s wrote more than %d bytes to stdout, more than p3bot reads", o.what, stdoutMax),
+		"run the same go command yourself to see what it prints, and report it at https://github.com/p3bot/p3bot/issues")
 }
 
 // run runs go with args from a fresh directory that holds only a throwaway
@@ -72,8 +84,9 @@ type output struct {
 //
 // The error is GO_MISSING when PATH has no go, TIMEOUT when ctx's deadline
 // passed, ctx's cause when it was cancelled, and UNKNOWN when go could not
-// be started. A non-zero exit is not an error here: it is reported
-// in output.exited for the caller to classify with what go wrote.
+// be started. A non-zero exit is not an error here: it is reported in
+// output.exited for the caller to classify with what go wrote. Nor is a
+// stdout over stdoutMax: only a caller that parses stdout fails on it.
 //
 // go runs in a process group of its own, and cancelling ctx kills the whole
 // group, so git, ssh, and compilers go started die with it. The group is not
@@ -101,28 +114,30 @@ func (r Runner) run(ctx context.Context, extra []string, args ...string) (output
 			"check that the temporary directory is writable, or set TMPDIR").WithCause(err)
 	}
 
-	var stdout, stderr bytes.Buffer
+	var stdout stdoutBuffer
+	var stderr transcript
 	cmd := exec.CommandContext(ctx, goBin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if r.Verbose != nil {
-		cmd.Stderr = io.MultiWriter(&stderr, r.Verbose)
+		cmd.Stderr = io.MultiWriter(&stderr, &bestEffort{w: r.Verbose, log: r.logger()})
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = waitDelay
 	start := time.Now()
 	err = cmd.Run()
-	r.logger().Debug("go command", "go", goBin, "args", args, "duration", time.Since(start), "error", err)
+	r.logger().Debug("go command", "go", goBin, "args", args, "duration", time.Since(start), "stdout_over_limit", stdout.over, "error", err)
 
+	what := "go " + strings.Join(args, " ")
 	// A killed go always fails, so a clean exit stands even if the deadline
 	// passed a moment later.
 	if err != nil && ctx.Err() != nil {
-		return output{}, contextError(ctx, "go "+strings.Join(args, " "))
+		return output{}, contextError(ctx, what)
 	}
-	out := output{stdout: stdout.Bytes(), stderr: stderr.Bytes()}
+	out := output{what: what, stdout: stdout.b, stderr: stderr.finish(), stdoutOver: stdout.over}
 	if _, ok := errors.AsType[*exec.ExitError](err); ok {
 		out.exited = true
 		return out, nil
@@ -183,12 +198,20 @@ func (r Runner) Download(ctx context.Context, path, query string) (Download, err
 	if err != nil {
 		return Download{}, err
 	}
+	if out.stdoutOver {
+		// go's Error field is in the stdout that was not kept, so a failure
+		// is classified from stderr alone.
+		if out.exited {
+			return Download{}, classify(target, out.stderr)
+		}
+		return Download{}, out.overflow()
+	}
 	var d struct {
 		Path, Version, Dir, GoMod, Error string
 	}
 	jsonErr := json.Unmarshal(out.stdout, &d)
 	if out.exited || d.Error != "" {
-		return Download{}, classify(target, d.Error, string(out.stderr))
+		return Download{}, classify(target, joinText(scanText(d.Error), out.stderr))
 	}
 	if jsonErr != nil {
 		return Download{}, unknown(target, fmt.Sprintf("unreadable go mod download output: %v", jsonErr))
@@ -211,7 +234,10 @@ func (r Runner) Latest(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	if out.exited {
-		return "", classify(target, "", string(out.stderr))
+		return "", classify(target, out.stderr)
+	}
+	if out.stdoutOver {
+		return "", out.overflow()
 	}
 	var m struct{ Path, Version string }
 	if err := json.Unmarshal(out.stdout, &m); err != nil {
@@ -262,7 +288,7 @@ func (r Runner) Install(ctx context.Context, b Build) error {
 		return err
 	}
 	if out.exited {
-		return classify(at, "", string(out.stderr))
+		return classify(at, out.stderr)
 	}
 	return nil
 }

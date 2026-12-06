@@ -36,6 +36,10 @@ import (
 	"github.com/p3bot/p3bot/internal/record"
 )
 
+// DefaultTimeout bounds the work on one module: waiting for the state lock,
+// building, and committing.
+const DefaultTimeout = 10 * time.Minute
+
 // Engine applies changes to one state tier and its installed binaries.
 type Engine struct {
 	Store  record.Store
@@ -528,11 +532,17 @@ func (e Engine) Claim(ctx context.Context, ch Change) (record.Record, error) {
 
 // Sweep removes staging directories that no live run holds and no pending
 // record names, from the bin dir and the directory of every recorded path.
-// A staging directory it cannot remove is left for a later run.
-func (e Engine) Sweep(ctx context.Context) error {
-	lock, err := e.Store.Lock(ctx)
+// A staging directory it cannot remove is left for a later run. It is
+// optional tidying, so it never waits: when another run holds the state lock
+// it does nothing.
+func (e Engine) Sweep() error {
+	lock, ok, err := e.Store.TryLock()
 	if err != nil {
 		return err
+	}
+	if !ok {
+		e.logger().Debug("staging sweep skipped: the state lock is held")
+		return nil
 	}
 	defer release(lock, e.logger())
 	dirs := []string{e.Store.BinDir}

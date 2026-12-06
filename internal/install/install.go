@@ -29,9 +29,6 @@ import (
 	"github.com/p3bot/p3bot/internal/txn"
 )
 
-// DefaultTimeout bounds the work on one module.
-const DefaultTimeout = 10 * time.Minute
-
 // Installer installs tools. Every value it reads from the process is a
 // field, so a run depends only on what the caller passes in.
 type Installer struct {
@@ -45,7 +42,7 @@ type Installer struct {
 	// Latest returns a module's cached latest version, empty when unknown.
 	// It never reaches the network.
 	Latest func(module string) string
-	// Timeout bounds the work on each module. Zero means DefaultTimeout.
+	// Timeout bounds the work on each module. Zero means txn.DefaultTimeout.
 	Timeout time.Duration
 	// Progress receives a line as each module starts. Nil discards.
 	Progress func(string)
@@ -82,13 +79,11 @@ func (in Installer) Run(ctx context.Context, specs []Spec) report.Report {
 		}
 	}
 	// The sweep is optional tidying a later run repeats, so an interrupted
-	// run skips it rather than wait for the state lock.
+	// run skips it.
 	if ctx.Err() == nil {
-		sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := in.Engine.Sweep(sweepCtx); err != nil {
+		if err := in.Engine.Sweep(); err != nil {
 			in.logger().Debug("staging sweep skipped", "error", err)
 		}
-		cancel()
 	}
 
 	var r report.Report
@@ -102,6 +97,11 @@ func (in Installer) Run(ctx context.Context, specs []Spec) report.Report {
 				t.Next = append(t.Next, report.Next{Command: "p3bot update " + t.Name, Reason: t.Name + " " + latest + " is available"})
 			}
 		}
+		code := ""
+		if t.Err != nil {
+			code = fault.Payload(t.Err).Code
+		}
+		in.logger().Debug("tool outcome", "tool", t.Name, "status", t.Status, "version", t.Version, "code", code)
 		r.Tools = append(r.Tools, t)
 	}
 	env := deps.Env{PATH: in.PATH, Home: in.Home, GOOS: in.Engine.GOOS, Owned: in.owned}
@@ -116,7 +116,7 @@ func (in Installer) Run(ctx context.Context, specs []Spec) report.Report {
 func (in Installer) module(parent context.Context, m moduleRequest) ([]report.Tool, *built) {
 	timeout := in.Timeout
 	if timeout <= 0 {
-		timeout = DefaultTimeout
+		timeout = txn.DefaultTimeout
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
@@ -173,6 +173,11 @@ func (w *work) run() {
 			continue
 		}
 		st, err := in.Engine.Store.Inspect(tool)
+		if err != nil {
+			in.logger().Debug("tool inspection failed", "tool", tool.Name, "error", err)
+		} else {
+			in.logger().Debug("tool inspected", "tool", tool.Name, "state", st.State, "path", st.Path)
+		}
 		if err != nil && fault.Payload(err).Code == codes.RecordInvalid.String() {
 			invalid[tool.Name] = err
 			if firstInvalid == nil {
@@ -243,9 +248,7 @@ func (w *work) run() {
 				toCheck = append(toCheck, s)
 			}
 		case record.StateModified:
-			w.set(failed(s, fault.CodeConflict.New(
-				fmt.Sprintf("%s is not the binary p3bot installed there: its hash differs from the record", st.Path),
-				"p3bot doctor").WithDetails([2]string{"path", st.Path})))
+			w.set(failed(s, record.ModifiedError(st.Path)))
 		case record.StateUnrecorded:
 			if s.Tool.Module == record.SelfModule {
 				claim = &s
@@ -440,10 +443,7 @@ func versionConflict(tool, recTool, recorded, wanted string) error {
 }
 
 func unrecorded(tool index.Tool, path string) error {
-	what := "a file p3bot cannot read build information from"
-	if info, err := binfo.Read(path); err == nil {
-		what = info.String()
-	}
+	what := binfo.Describe(path)
 	return fault.CodeConflict.New(
 		fmt.Sprintf("%s exists and p3bot did not install it (%s); p3bot never replaces a file it has not recorded", path, what),
 		fmt.Sprintf("to let p3bot manage %s, remove or move %s, then p3bot install %s", tool.Name, path, tool.Name)).

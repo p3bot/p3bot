@@ -31,11 +31,21 @@ var (
 	SkillCheckFailed    = declare("SKILL_CHECK_FAILED", fault.ExitFailure)
 	ServiceCheckFailed  = declare("SERVICE_CHECK_FAILED", fault.ExitFailure)
 	ProblemsFound       = declare("PROBLEMS_FOUND", fault.ExitFailure)
-	PartialFailure      = declare("PARTIAL_FAILURE", fault.ExitFailure)
 )
 
 // Warning codes. A warning never changes the exit code of its run.
 const (
 	// DependencyMissing is a runtime dependency that was not found.
 	DependencyMissing = "DEPENDENCY_MISSING"
+	// StillOnPath is a copy p3bot did not install that PATH still runs after
+	// an uninstall.
+	StillOnPath = "STILL_ON_PATH"
+	// SkillRemains is an agent skill that is, or may be, still installed
+	// after its tool was uninstalled.
+	SkillRemains = "SKILL_REMAINS"
+	// LocalSkillsUnchecked says project-local skill copies cannot be found.
+	LocalSkillsUnchecked = "LOCAL_SKILLS_UNCHECKED"
+	// ProcessRemains is a background process that is, or may be, still
+	// running after its binary was changed or removed.
+	ProcessRemains = "PROCESS_REMAINS"
 )

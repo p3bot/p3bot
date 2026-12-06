@@ -16,12 +16,13 @@ import (
 	"github.com/p3bot/p3bot/internal/index"
 	"github.com/p3bot/p3bot/internal/install"
 	"github.com/p3bot/p3bot/internal/latest"
+	"github.com/p3bot/p3bot/internal/report"
 	"github.com/p3bot/p3bot/internal/txn"
 )
 
 func (a *app) newInstallCmd() *cobra.Command {
 	var all bool
-	timeout := duration.Format(install.DefaultTimeout)
+	timeout := duration.Format(txn.DefaultTimeout)
 	cmd := &cobra.Command{
 		Use:   "install <tool>[@version]... | --all",
 		Short: "Install tools",
@@ -75,10 +76,6 @@ func (a *app) runInstall(ctx context.Context, args []string, all bool, timeout t
 		return err
 	}
 	out := a.output()
-	runner := gotool.Runner{Env: a.sys.environ(), Log: a.log}
-	if a.flags.verbose {
-		runner.Verbose = a.sys.stderr
-	}
 	exe, err := a.sys.executable()
 	if err != nil {
 		a.log.Debug("running executable unknown", "error", err)
@@ -87,10 +84,7 @@ func (a *app) runInstall(ctx context.Context, args []string, all bool, timeout t
 	home, _ := a.sys.homeDir()
 	cache := latest.Cache{Dir: a.cfg.Dirs.Cache, TTL: a.cfg.VersionCacheTTL, Log: a.log}
 	in := install.Installer{
-		Engine: txn.Engine{
-			Store: a.store(), Runner: runner, GOOS: a.sys.goos, GOARCH: a.sys.goarch,
-			Log: a.log, Progress: out.Notice,
-		},
+		Engine:     a.engine(),
 		PATH:       a.sys.getenv("PATH"),
 		Home:       home,
 		Executable: exe,
@@ -105,18 +99,35 @@ func (a *app) runInstall(ctx context.Context, args []string, all bool, timeout t
 	if !slices.Contains(install.Names(specs), config.Name) {
 		deferred = a.self.deferred
 	}
+	return a.report(r, home, "p3bot install", deferred)
+}
+
+// engine is the transaction engine for this run's state tier and platform.
+func (a *app) engine() txn.Engine {
+	runner := gotool.Runner{Env: a.sys.environ(), Log: a.log}
+	if a.flags.verbose {
+		runner.Verbose = a.sys.stderr
+	}
+	return txn.Engine{
+		Store: a.store(), Runner: runner, GOOS: a.sys.goos, GOARCH: a.sys.goarch,
+		Log: a.log, Progress: a.output().Notice,
+	}
+}
+
+// report renders the outcome of a command that acts on several tools: its
+// result, with the failures rolled up into the run's error, and each tool's
+// next steps as hints. retry is the command that retries failed tools by
+// name. deferred is as for report.Report.Err.
+func (a *app) report(r report.Report, home, retry string, deferred error) error {
 	res := newToolsResult(r, home)
 	for _, t := range r.Tools {
 		for _, n := range t.Next {
 			a.hint(n.Reason + ": " + n.Command)
 		}
 	}
-	if err := r.Err(retryInstall, deferred); err != nil {
+	retryFn := func(tools []string) string { return retry + " " + strings.Join(tools, " ") }
+	if err := r.Err(retryFn, deferred); err != nil {
 		return fault.WithResult(err, res, r.Warnings...)
 	}
 	return a.data(res, r.Warnings...)
-}
-
-func retryInstall(tools []string) string {
-	return "p3bot install " + strings.Join(tools, " ")
 }

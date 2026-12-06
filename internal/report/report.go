@@ -5,9 +5,7 @@
 package report
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/p3bot/x/clikit/fault"
 
@@ -22,6 +20,14 @@ const (
 	Installed Status = "installed"
 	Existing  Status = "existing"
 	Failed    Status = "failed"
+	// Removed is a binary uninstall deleted, with its record.
+	Removed Status = "removed"
+	// Kept is a file uninstall leaves in place by rule rather than by
+	// failure: one p3bot cannot vouch for, or p3bot itself under --all.
+	Kept Status = "kept"
+	// Absent is a tool uninstall found no file for: nothing was recorded,
+	// or the binary was already gone and uninstall removed its record.
+	Absent Status = "absent"
 )
 
 // Next is a command suggested after a tool's outcome, and why.
@@ -42,6 +48,9 @@ type Tool struct {
 	Path    string
 	Err     error
 	Next    []Next
+	// KeptData are the tool's data paths, from its manifest, that an
+	// uninstall left in place.
+	KeptData []string
 }
 
 // Report is the outcome of one command.
@@ -55,84 +64,37 @@ type Report struct {
 // p3bot: it is the run's error only when every requested tool succeeded, so
 // it never masks their failures.
 //
-// With one tool requested and one failure, that failure is the run's error.
-// Otherwise the failures roll up, taking the first rule that applies: all
-// with the same code and exit 75 or 78 keep it; all transient are
-// UPSTREAM_ERROR; all path check results are SHADOWED; else PARTIAL_FAILURE.
-// retry turns failed tool names into the command that retries them.
+// The failures roll up through fault.Rollup, with p3bot's one rule after the
+// transient rules: failures that share an exit-78 code keep it, and failures
+// that are all path check results are SHADOWED. retry turns failed tool names
+// into the command that retries them.
 func (r Report) Err(retry func(tools []string) string, deferred error) error {
-	type failure struct {
-		name string
-		err  error
-	}
-	var failed []failure
+	failures := make([]fault.ItemFailure, 0, len(r.Tools))
 	for _, t := range r.Tools {
 		if t.Err != nil {
-			failed = append(failed, failure{t.Name, t.Err})
+			failures = append(failures, fault.ItemFailure{Item: t.Name, Err: t.Err})
 		}
 	}
-	if len(failed) == 0 {
+	if len(failures) == 0 {
 		return deferred
 	}
-	if len(r.Tools) == 1 && len(failed) == 1 {
-		return failed[0].err
-	}
+	rollup := fault.Rollup{Summary: "tools failed", Retry: retry, Rules: []fault.RollupRule{configRule}}
+	return rollup.Err(len(r.Tools), failures)
+}
 
-	var names, labels, fixes []string
-	var causes []error
-	payloads := make([]*fault.ErrorPayload, len(failed))
-	for i, f := range failed {
-		p := fault.Payload(f.err)
-		payloads[i] = p
-		if !slices.Contains(names, f.name) {
-			names = append(names, f.name)
-		}
-		labels = append(labels, f.name+" ("+p.Code+")")
-		if !slices.Contains(fixes, p.Fix) {
-			fixes = append(fixes, p.Fix)
-		}
-		causes = append(causes, f.err)
+// configRule keeps a code every failure shares when it exits 78, since one
+// configuration fix then serves them all, and holds SHADOWED over failures
+// that are all path check results, which one PATH fix serves.
+func configRule(failures []fault.ErrorPayload) (fault.Code, bool) {
+	first := failures[0]
+	if first.Exit() == fault.ExitConfig && !slices.ContainsFunc(failures, func(p fault.ErrorPayload) bool { return p.Code != first.Code }) {
+		return fault.Code{}, true
 	}
-	all := func(pred func(p *fault.ErrorPayload) bool) bool {
-		return !slices.ContainsFunc(payloads, func(p *fault.ErrorPayload) bool { return !pred(p) })
-	}
-	first := payloads[0]
-	out := &rolledUp{causes: causes}
-	switch {
-	case all(func(p *fault.ErrorPayload) bool { return p.Code == first.Code }) && (first.Exit() == fault.ExitTransient || first.Exit() == fault.ExitConfig):
-		out.code, out.exit = first.Code, first.Exit()
-	case all(func(p *fault.ErrorPayload) bool { return p.Exit() == fault.ExitTransient }):
-		out.code, out.exit = fault.CodeUpstreamError.String(), fault.ExitTransient
-	case all(func(p *fault.ErrorPayload) bool {
+	pathCheck := func(p fault.ErrorPayload) bool {
 		return p.Code == codes.Shadowed.String() || p.Code == codes.NotOnPath.String()
-	}):
-		out.code, out.exit = codes.Shadowed.String(), codes.Shadowed.Exit()
-	default:
-		out.code, out.exit = codes.PartialFailure.String(), codes.PartialFailure.Exit()
 	}
-	out.message = fmt.Sprintf("%d of %d tools failed: %s", len(failed), len(r.Tools), strings.Join(labels, ", "))
-	switch {
-	case out.exit == fault.ExitTransient && retry != nil:
-		out.fix = retry(names)
-	case len(fixes) == 1:
-		out.fix = "for " + strings.Join(names, ", ") + ": " + fixes[0]
-	default:
-		out.fix = "follow the fix shown for each of: " + strings.Join(names, ", ")
+	if !slices.ContainsFunc(failures, func(p fault.ErrorPayload) bool { return !pathCheck(p) }) {
+		return codes.Shadowed, true
 	}
-	return out
+	return fault.Code{}, false
 }
-
-// rolledUp is the run's error over several failed tools. It carries a code
-// that may be canonical or domain, so it implements the coded-error
-// interfaces itself rather than being built from a declared Code.
-type rolledUp struct {
-	code, message, fix string
-	exit               int
-	causes             []error
-}
-
-func (e *rolledUp) Error() string   { return e.message }
-func (e *rolledUp) Code() string    { return e.code }
-func (e *rolledUp) Fix() string     { return e.fix }
-func (e *rolledUp) ExitCode() int   { return e.exit }
-func (e *rolledUp) Unwrap() []error { return e.causes }

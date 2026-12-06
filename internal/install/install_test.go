@@ -440,7 +440,7 @@ func TestPartialFailure(t *testing.T) {
 	h.module(snagMod, "v1.0.0", snagCUE)
 	h.fail("install", snagMod, "# github.com/p3bot/snag\n./main.go:3:2: undefined: x\n")
 	r, err := h.run("tk", "snag")
-	requireCode(t, err, codes.PartialFailure.String(), 1)
+	requireCode(t, err, fault.CodePartialFailure.String(), 1)
 	if h.tool(r, "tk").Status != report.Installed {
 		t.Errorf("tk = %+v, want installed", h.tool(r, "tk"))
 	}

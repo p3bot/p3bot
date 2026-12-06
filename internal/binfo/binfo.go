@@ -70,3 +70,13 @@ func orUnknown(s, unknown string) string {
 	}
 	return s
 }
+
+// Describe describes the file at path for a message: its build information,
+// or that it has none p3bot can read.
+func Describe(path string) string {
+	info, err := Read(path)
+	if err != nil {
+		return "a file p3bot cannot read build information from"
+	}
+	return info.String()
+}

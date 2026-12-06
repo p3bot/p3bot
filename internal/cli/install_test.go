@@ -109,6 +109,7 @@ type wireTool struct {
 	Path         string              `json:"path"`
 	Error        *fault.ErrorPayload `json:"error"`
 	NextCommands []string            `json:"next_commands"`
+	KeptData     []string            `json:"kept_data"`
 }
 
 func tools(t *testing.T, env wireEnvelope) []wireTool {
@@ -242,7 +243,7 @@ func TestInstallPartialFailure(t *testing.T) {
 	h.g.Answer(t, gotooltest.Rule{Cmd: "install", Module: snagModule, Response: gotooltest.Response{
 		Exit: 1, Stderr: "# github.com/p3bot/snag\n./main.go:1:1: syntax error\n"}})
 	r := h.run("install", "tk", "snag", "--json")
-	env := requireDomainErrorEnvelope(t, r, codes.PartialFailure.String(), 1)
+	env := requireDomainErrorEnvelope(t, r, fault.CodePartialFailure.String(), 1)
 	got := tools(t, env)
 	if len(got) != 2 || got[0].Status != "installed" || got[1].Status != "failed" || got[1].Error.Code != codes.BuildFailed.String() ||
 		got[1].Error.Fix == "" || got[1].Version != "" {

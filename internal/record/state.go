@@ -142,6 +142,19 @@ func readErr(path string, err error) error {
 // LockFile is the state lock's file.
 func (s Store) LockFile() string { return filepath.Join(s.Dir, "lock") }
 
+// TryLock takes the exclusive state lock if no other run holds it, without
+// waiting. ok is false when it is held.
+func (s Store) TryLock() (l *filelock.Lock, ok bool, err error) {
+	if err := xdg.Ensure(s.Dir); err != nil {
+		return nil, false, writeErr(s.LockFile(), err)
+	}
+	l, ok, err = filelock.TryAcquire(s.LockFile())
+	if err != nil {
+		return nil, false, writeErr(s.LockFile(), err)
+	}
+	return l, ok, nil
+}
+
 // Lock takes the exclusive state lock, waiting until ctx is done. A done
 // ctx returns an error matching ctx's cause, so a timeout or interrupt keeps
 // its meaning.
@@ -157,4 +170,12 @@ func (s Store) Lock(ctx context.Context) (*filelock.Lock, error) {
 		return nil, writeErr(s.LockFile(), err)
 	}
 	return l, nil
+}
+
+// ModifiedError is the CONFLICT for a recorded path whose file is not the
+// recorded binary. p3bot never acts on such a file, with or without --force.
+func ModifiedError(path string) error {
+	return fault.CodeConflict.New(
+		fmt.Sprintf("%s is not the binary p3bot installed there: its hash differs from the record", path),
+		"p3bot doctor").WithDetails([2]string{"path", path})
 }

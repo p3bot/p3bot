@@ -13,6 +13,15 @@ func Word(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// Join returns words as one shell command line, each quoted by Word.
+func Join(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = Word(w)
+	}
+	return strings.Join(quoted, " ")
+}
+
 // ExportPath returns the line that puts dir first on PATH. dir sits inside
 // double quotes so the line keeps $PATH expandable.
 func ExportPath(dir string) string {

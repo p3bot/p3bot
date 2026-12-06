@@ -435,7 +435,7 @@ func TestUndoRestoreFailureKeepsPending(t *testing.T) {
 	if got, err := os.ReadFile(kept); err != nil || string(got) != string(prev) {
 		t.Errorf("kept tk = %q, %v; want the previous binary", got, err)
 	}
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(kept); err != nil {
@@ -539,7 +539,7 @@ func TestCrashRecovery(t *testing.T) {
 				if got["tk"] != want || got["tkv"] != want {
 					t.Errorf("after a crash at %s: %v, want both %s", step, got, want)
 				}
-				if err := f.engine().Sweep(context.Background()); err != nil {
+				if err := f.engine().Sweep(); err != nil {
 					t.Fatal(err)
 				}
 				if s := f.staging(); len(s) > 0 {
@@ -598,7 +598,7 @@ func TestCrashMixedRebuild(t *testing.T) {
 	if got := f.state(); got["tk"] != "v0.4.0" || got["tkv"] != "v0.4.0" {
 		t.Errorf("state = %v, want both v0.4.0", got)
 	}
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.staging(); len(s) > 0 {
@@ -730,7 +730,7 @@ func TestCancelDuringBuild(t *testing.T) {
 	waitForChild(t, f.g)
 
 	// Another run's sweep leaves the live build's staging alone.
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.staging(); len(s) != 1 {
@@ -783,7 +783,7 @@ func TestSweepKilledRun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.helper("apply", f.change("v0.4.0"), "pending:tkv")
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.staging(); len(s) != 1 {
@@ -792,7 +792,7 @@ func TestSweepKilledRun(t *testing.T) {
 	if err := f.engine().Settle(context.Background(), tkModule); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.staging(); len(s) > 0 {
@@ -810,7 +810,7 @@ func TestSweepKilledRun(t *testing.T) {
 	if err := s.lock.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if left := f.staging(); len(left) > 0 {
@@ -828,7 +828,7 @@ func TestSweepRecordedDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.lock.Release()
-	if err := f.engine().Sweep(context.Background()); err != nil {
+	if err := f.engine().Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if left := f.staging(other); len(left) > 0 {
@@ -896,5 +896,39 @@ func TestExecName(t *testing.T) {
 		if got := execName(in); got != want {
 			t.Errorf("execName(%s) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+// The sweep never waits: while another run holds the state lock it leaves
+// orphaned staging for a later run, and removes it once the lock is free.
+func TestSweepSkipsHeldLock(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	orphan := filepath.Join(f.store.BinDir, ".p3bot-staging-orphan")
+	if err := os.MkdirAll(orphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := f.store.Lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := f.engine().Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second {
+		t.Errorf("sweep waited %s for a held lock", time.Since(start))
+	}
+	if len(f.staging()) != 1 {
+		t.Errorf("staging = %v, want it left while the lock is held", f.staging())
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine().Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.staging(); len(s) > 0 {
+		t.Errorf("staging = %v after the lock was released", s)
 	}
 }

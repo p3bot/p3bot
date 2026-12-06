@@ -27,12 +27,14 @@ type toolResult struct {
 	Path         string              `json:"path,omitempty"`
 	Error        *fault.ErrorPayload `json:"error,omitempty"`
 	NextCommands []string            `json:"next_commands,omitempty"`
+	// KeptData are data paths an uninstall left in place.
+	KeptData []string `json:"kept_data,omitempty"`
 }
 
 func newToolsResult(r report.Report, home string) toolsResult {
 	res := toolsResult{Tools: make([]toolResult, len(r.Tools)), home: home}
 	for i, t := range r.Tools {
-		tr := toolResult{Tool: t.Name, Status: t.Status, Version: t.Version, Path: t.Path, Error: fault.Payload(t.Err)}
+		tr := toolResult{Tool: t.Name, Status: t.Status, Version: t.Version, Path: t.Path, Error: fault.Payload(t.Err), KeptData: t.KeptData}
 		for _, n := range t.Next {
 			tr.NextCommands = append(tr.NextCommands, n.Command)
 		}
@@ -42,8 +44,9 @@ func newToolsResult(r report.Report, home string) toolsResult {
 }
 
 // RenderText writes one aligned line per tool: status, tool, then version
-// and path, or the error code and message of a tool that failed. A tool
-// with an error has it, and its fix, indented below its line.
+// and path, or the error code and message of a tool that failed. Data an
+// uninstall kept, and a tool's error and its fix, are indented below its
+// line.
 func (r toolsResult) RenderText(w io.Writer) error {
 	cols := make([][4]string, len(r.Tools))
 	var width [3]int
@@ -62,6 +65,9 @@ func (r toolsResult) RenderText(w io.Writer) error {
 		c := cols[i]
 		line := fmt.Sprintf("%-*s  %-*s  %-*s  %s", width[0], c[0], width[1], c[1], width[2], c[2], c[3])
 		b.WriteString(strings.TrimRight(line, " ") + "\n")
+		if len(t.KeptData) > 0 {
+			fmt.Fprintf(&b, "  Data kept: %s\n", strings.Join(t.KeptData, ", "))
+		}
 		if t.Error == nil {
 			continue
 		}

@@ -167,7 +167,7 @@ func (a *app) newRoot() *cobra.Command {
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd(), a.newInstallCmd())
+	root.AddCommand(a.newCompletionCmd(), a.newInstallCmd(), a.newUninstallCmd())
 	return root
 }
 

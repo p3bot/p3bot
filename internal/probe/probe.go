@@ -22,7 +22,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/p3bot/p3bot/internal/busy"
 	"github.com/p3bot/p3bot/internal/manifest"
+	"github.com/p3bot/p3bot/internal/pathcheck"
 	"github.com/p3bot/p3bot/internal/record"
 	"github.com/p3bot/p3bot/internal/shellquote"
 )
@@ -154,6 +156,16 @@ func (rn Runner) Service(ctx context.Context, r record.Record, svc manifest.Serv
 	return res
 }
 
+// Command renders argv, which starts with r's binary name, as a command
+// line for a fix that runs the recorded file: by name when pathList finds
+// that file, otherwise by its path, so a pasted fix never runs another copy.
+func Command(r record.Record, pathList string, argv ...string) string {
+	if pathcheck.Check(r.Tool, r.Path, pathList) != nil {
+		argv = append([]string{r.Path}, argv[1:]...)
+	}
+	return shellquote.Join(argv)
+}
+
 // run executes argv, whose first element is r's binary name, after checking
 // the recorded file. It returns No with stdout when the command exited 0;
 // every other answer is final.
@@ -219,26 +231,17 @@ func (rn Runner) run(ctx context.Context, r record.Record, argv []string) (Resul
 	return res, stdout.b
 }
 
-// startRetrying runs the command newCmd builds. A start that fails with
-// ETXTBSY is retried briefly: a binary written a moment ago stays busy while
-// a process forked during the write still holds it open.
+// startRetrying starts the command newCmd builds, retrying a start the
+// kernel refuses as busy, and waits for it.
 func startRetrying(ctx context.Context, newCmd func() *exec.Cmd) error {
-	for attempt := 1; ; attempt++ {
-		cmd := newCmd()
-		err := cmd.Start()
-		if errors.Is(err, syscall.ETXTBSY) && attempt < 5 {
-			select {
-			case <-time.After(time.Duration(attempt) * 20 * time.Millisecond):
-				continue
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		if err != nil {
-			return err
-		}
-		return cmd.Wait()
+	var cmd *exec.Cmd
+	if err := busy.Retry(ctx, func() error {
+		cmd = newCmd()
+		return cmd.Start()
+	}); err != nil {
+		return err
 	}
+	return cmd.Wait()
 }
 
 func (rn Runner) logger() *slog.Logger {

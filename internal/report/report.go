@@ -18,8 +18,15 @@ type Status string
 // Statuses.
 const (
 	Installed Status = "installed"
-	Existing  Status = "existing"
-	Failed    Status = "failed"
+	// Existing is a tool already at the version asked for, left as it was.
+	Existing Status = "existing"
+	Failed   Status = "failed"
+	// Updated is a binary update moved to another version, or restored at
+	// its path after its file went missing.
+	Updated Status = "updated"
+	// Unmanaged is p3bot itself when p3bot has no record of it, so update
+	// cannot change it. It is not a failure.
+	Unmanaged Status = "unmanaged"
 	// Removed is a binary uninstall deleted, with its record.
 	Removed Status = "removed"
 	// Kept is a file uninstall leaves in place by rule rather than by
@@ -36,6 +43,13 @@ type Next struct {
 	// Reason reads before the command in a hint, such as
 	// "install the agent skill".
 	Reason string
+}
+
+// SkillHint is the next step after placing a new binary of tool, which
+// declares an agent skill: installed skill copies are snapshots of the binary
+// that wrote them.
+func SkillHint(tool string) Next {
+	return Next{Command: tool + " skill install", Reason: "install the agent skill"}
 }
 
 // Tool is one tool's outcome. Err is set when it failed, whatever its

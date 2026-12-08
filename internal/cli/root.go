@@ -71,7 +71,9 @@ func (f globalFlags) modeFlags() mode.Flags {
 // app is the state of one invocation. A fresh app and command tree per run
 // keeps flag values from leaking between runs.
 type app struct {
-	sys    system
+	sys system
+	// args are the run's arguments, which a self-update passes on.
+	args   []string
 	stdout *stickyWriter
 	flags  globalFlags
 	modes  mode.Modes
@@ -167,7 +169,7 @@ func (a *app) newRoot() *cobra.Command {
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd(), a.newInstallCmd(), a.newUninstallCmd())
+	root.AddCommand(a.newCompletionCmd(), a.newInstallCmd(), a.newUninstallCmd(), a.newUpdateCmd())
 	return root
 }
 

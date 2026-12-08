@@ -216,17 +216,11 @@ func modules(tools []index.Tool) [][]index.Tool {
 		}
 		out[i] = append(out[i], t)
 	}
-	slices.SortStableFunc(out, func(a, b []index.Tool) int {
-		return boolInt(a[0].Module == record.SelfModule) - boolInt(b[0].Module == record.SelfModule)
-	})
-	return out
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
+	if i := slices.IndexFunc(out, func(g []index.Tool) bool { return g[0].Module == record.SelfModule }); i >= 0 {
+		self := out[i]
+		out = append(slices.Delete(out, i, i+1), self)
 	}
-	return 0
+	return out
 }
 
 // keepSelf reports p3bot under --all: kept, because removing it would leave
@@ -512,14 +506,8 @@ func (u Uninstaller) checkSkill(ctx context.Context, o *outcome, r record.Record
 	return res, nil
 }
 
-// command renders argv, which starts with r's binary name, as a command line
-// that runs the recorded file: by name when PATH finds that file, otherwise
-// by its path, so a pasted fix never runs another copy.
 func (u Uninstaller) command(r record.Record, argv ...string) string {
-	if pathcheck.Check(r.Tool, r.Path, u.PATH) != nil {
-		argv = append([]string{r.Path}, argv[1:]...)
-	}
-	return shellquote.Join(argv)
+	return probe.Command(r, u.PATH, argv...)
 }
 
 // locked runs act under the state lock once the record is confirmed

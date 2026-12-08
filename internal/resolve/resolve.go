@@ -8,11 +8,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 
 	"github.com/p3bot/x/clikit/fault"
 
+	"github.com/p3bot/p3bot/internal/codes"
 	"github.com/p3bot/p3bot/internal/gotool"
 	"github.com/p3bot/p3bot/internal/manifest"
 )
@@ -48,6 +52,38 @@ func Load(ctx context.Context, r gotool.Runner, path, query string) (Module, err
 			"rerun with --debug for details").WithCause(err)
 	}
 	return Module{Path: d.Path, Version: d.Version, Manifest: m, GoRequires: goRequires}, nil
+}
+
+// Supports is nil when the module version supports goos/goarch, and
+// otherwise PLATFORM_UNSUPPORTED listing the platforms it does.
+func (m Module) Supports(goos, goarch string) error {
+	platform := goos + "/" + goarch
+	if slices.Contains(m.Manifest.Platforms, platform) {
+		return nil
+	}
+	return codes.PlatformUnsupported.New(
+		fmt.Sprintf("%s@%s does not support %s", m.Path, m.Version, platform),
+		"install on one of the supported platforms").WithValidValues(m.Manifest.Platforms...)
+}
+
+// Package returns the import path that builds binary at this version, and
+// false when the version's manifest does not declare it.
+func (m Module) Package(binary string) (string, bool) {
+	b, ok := m.Manifest.Binaries[binary]
+	if !ok {
+		return "", false
+	}
+	return m.Path + strings.TrimPrefix(b.Package, "."), true
+}
+
+// Binaries returns the names of the binaries this version declares, sorted.
+func (m Module) Binaries() []string {
+	names := make([]string, 0, len(m.Manifest.Binaries))
+	for name := range m.Manifest.Binaries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func goLine(path string) (string, error) {

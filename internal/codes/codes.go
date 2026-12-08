@@ -48,4 +48,7 @@ const (
 	// ProcessRemains is a background process that is, or may be, still
 	// running after its binary was changed or removed.
 	ProcessRemains = "PROCESS_REMAINS"
+	// HandoffFailed is a self-update whose new p3bot could not be started
+	// to update the rest, so the p3bot that committed it did.
+	HandoffFailed = "HANDOFF_FAILED"
 )

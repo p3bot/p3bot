@@ -26,6 +26,7 @@ import (
 	"github.com/p3bot/p3bot/internal/manifest"
 	"github.com/p3bot/p3bot/internal/record"
 	"github.com/p3bot/p3bot/internal/report"
+	"github.com/p3bot/p3bot/internal/request"
 	"github.com/p3bot/p3bot/internal/shellquote"
 	"github.com/p3bot/p3bot/internal/txn"
 )
@@ -558,8 +559,8 @@ func TestParse(t *testing.T) {
 		t.Errorf("identical pins: %v, %v", specs, err)
 	}
 	specs, err = install.Parse(nil, true)
-	if err != nil || !reflect.DeepEqual(install.Names(specs), index.Names()) {
-		t.Errorf("--all = %v, %v; want every tool in index order", install.Names(specs), err)
+	if err != nil || !reflect.DeepEqual(request.Names(specs), index.Names()) {
+		t.Errorf("--all = %v, %v; want every tool in index order", request.Names(specs), err)
 	}
 }
 
@@ -714,6 +715,27 @@ func TestUnreadableSiblingFile(t *testing.T) {
 	}
 }
 
+// A pinned install that times out names that pin, quoted when the query
+// would be a shell redirection.
+func TestTimeoutKeepsPin(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.module(snagMod, "v1.0.0", snagCUE)
+	h.g.Answer(t, gotooltest.Rule{Cmd: "install", Module: snagMod, Response: gotooltest.Response{Hang: true}})
+	in := h.installer()
+	in.Timeout = 200 * time.Millisecond
+	specs, err := install.Parse([]string{"snag@<v1.2.0"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := in.Run(context.Background(), specs)
+	p := requireCode(t, r.Err(nil, nil), codes.Timeout.String(), 75)
+	if !strings.Contains(p.Fix, "p3bot install 'snag@<v1.2.0' --timeout") {
+		t.Errorf("fix = %q, want the quoted pin", p.Fix)
+	}
+	h.noStaging()
+}
+
 func TestTimeout(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -768,6 +790,47 @@ func TestInterruptStopsLaterModules(t *testing.T) {
 
 func p3botExe(t *testing.T, version, sum string) []byte {
 	return binfotest.Exe(t, binfo.Info{Package: selfMod + "/cmd/p3bot", Module: selfMod, Version: version, Sum: sum, GoVersion: "go1.27.3"}, "")
+}
+
+// A file that changes after the claim was planned is a conflict whose fix
+// is the same retry line as a built install, including a pin.
+func TestClaimChangedTargetNamesRetry(t *testing.T) {
+	t.Parallel()
+	for _, pin := range []string{"", "@v0.2.0"} {
+		t.Run("pin"+pin, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.module(selfMod, "v0.2.0", selfCUE)
+			path := filepath.Join(h.bin, "p3bot")
+			write(t, path, p3botExe(t, "v0.2.0", "h1:abc="))
+			h.exe = path
+			h.alterOnDownload(path)
+			_, err := h.run("p3bot" + pin)
+			p := requireCode(t, err, fault.CodeConflict.String(), 5)
+			want := "retry: p3bot install p3bot" + pin
+			if p.Fix != want || !strings.Contains(p.Message, "changed while") {
+				t.Errorf("message %q fix %q, want fix %q", p.Message, p.Fix, want)
+			}
+			if h.record("p3bot") != nil {
+				t.Error("a conflicted claim left a record")
+			}
+		})
+	}
+}
+
+// alterOnDownload appends to path while go mod download runs, so a claim's
+// recheck sees a file that is no longer the one it planned to record.
+func (h *harness) alterOnDownload(path string) {
+	h.t.Helper()
+	orig := filepath.Join(h.g.BinDir, "go")
+	realGo := filepath.Join(h.g.BinDir, "go.real")
+	if err := os.Rename(orig, realGo); err != nil {
+		h.t.Fatal(err)
+	}
+	script := "#!/bin/sh\nif [ \"$1\" = mod ]; then\n\tprintf x >> " + shellquote.Word(path) + "\nfi\nexec " + shellquote.Word(realGo) + " \"$@\"\n"
+	if err := os.WriteFile(orig, []byte(script), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func TestBootstrapClaim(t *testing.T) {

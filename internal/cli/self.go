@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/p3bot/x/clikit/fault"
@@ -48,7 +49,8 @@ func (a *app) checkSelf(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	if r == nil {
-		if !installs(cmd, args, config.Name, false) {
+		// Install and an update of p3bot report it themselves.
+		if !installs(cmd, args, config.Name, false) && !updates(cmd, args, config.Name) {
 			a.hint("p3bot did not install this p3bot, so it cannot update itself: p3bot install p3bot")
 		}
 		return nil
@@ -135,6 +137,17 @@ func installs(cmd *cobra.Command, args []string, tool string, only bool) bool {
 		return named > 0 && named == len(args)
 	}
 	return named > 0
+}
+
+// updates reports whether cmd updates tool: named, or with no tools named.
+func updates(cmd *cobra.Command, args []string, tool string) bool {
+	if cmd.Name() != "update" {
+		return false
+	}
+	return len(args) == 0 || slices.ContainsFunc(args, func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "@")
+		return name == tool
+	})
 }
 
 func asWarning(err error) fault.WarningPayload {

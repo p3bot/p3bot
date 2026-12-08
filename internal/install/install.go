@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"slices"
-	"sort"
-	"strings"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -24,6 +21,7 @@ import (
 	"github.com/p3bot/p3bot/internal/pathcheck"
 	"github.com/p3bot/p3bot/internal/record"
 	"github.com/p3bot/p3bot/internal/report"
+	"github.com/p3bot/p3bot/internal/request"
 	"github.com/p3bot/p3bot/internal/resolve"
 	"github.com/p3bot/p3bot/internal/shellquote"
 	"github.com/p3bot/p3bot/internal/txn"
@@ -60,12 +58,12 @@ type built struct {
 // reports each tool in request order. A failure stops only the tools it
 // concerns. After an interrupt the module in progress finishes or rolls
 // back, and no further module starts.
-func (in Installer) Run(ctx context.Context, specs []Spec) report.Report {
+func (in Installer) Run(ctx context.Context, specs []request.Spec) report.Report {
 	results := map[string]report.Tool{}
 	var done []built
-	for _, m := range modules(specs) {
+	for _, m := range request.Modules(specs) {
 		if ctx.Err() != nil {
-			for _, s := range m.specs {
+			for _, s := range m.Specs {
 				results[s.Tool.Name] = failed(s, fmt.Errorf("%s was not started: %w", s.Tool.Name, context.Cause(ctx)))
 			}
 			continue
@@ -104,7 +102,7 @@ func (in Installer) Run(ctx context.Context, specs []Spec) report.Report {
 		in.logger().Debug("tool outcome", "tool", t.Name, "status", t.Status, "version", t.Version, "code", code)
 		r.Tools = append(r.Tools, t)
 	}
-	env := deps.Env{PATH: in.PATH, Home: in.Home, GOOS: in.Engine.GOOS, Owned: in.owned}
+	env := deps.Env{PATH: in.PATH, Home: in.Home, GOOS: in.Engine.GOOS, Owned: in.Engine.Store.Owns}
 	for _, b := range done {
 		r.Warnings = append(r.Warnings, deps.Missing(b.manifest, b.tools, env)...)
 	}
@@ -113,7 +111,7 @@ func (in Installer) Run(ctx context.Context, specs []Spec) report.Report {
 
 // module does the work for one module under its own timeout, returning the
 // outcome of each requested tool, and what it built when it built anything.
-func (in Installer) module(parent context.Context, m moduleRequest) ([]report.Tool, *built) {
+func (in Installer) module(parent context.Context, m request.Module) ([]report.Tool, *built) {
 	timeout := in.Timeout
 	if timeout <= 0 {
 		timeout = txn.DefaultTimeout
@@ -122,13 +120,13 @@ func (in Installer) module(parent context.Context, m moduleRequest) ([]report.To
 	defer cancel()
 	w := &work{in: in, ctx: ctx, req: m, results: map[string]report.Tool{}}
 	w.run()
-	out := make([]report.Tool, 0, len(m.specs))
-	for _, s := range m.specs {
+	out := make([]report.Tool, 0, len(m.Specs))
+	for _, s := range m.Specs {
 		t := w.results[s.Tool.Name]
 		if t.Err != nil && errors.Is(t.Err, context.DeadlineExceeded) && ctx.Err() == context.DeadlineExceeded && parent.Err() == nil {
 			t.Err = codes.Timeout.New(
 				fmt.Sprintf("installing %s did not finish within --timeout %s, so this run did not install it", s.Tool.Name, duration.Format(timeout)),
-				"retry with a longer --timeout: p3bot install "+strings.Join(Names(m.specs), " ")+" --timeout "+duration.Format(2*timeout)).
+				"retry with a longer --timeout: "+w.retry+" --timeout "+duration.Format(2*timeout)).
 				WithCause(t.Err)
 		}
 		out = append(out, t)
@@ -140,14 +138,17 @@ func (in Installer) module(parent context.Context, m moduleRequest) ([]report.To
 type work struct {
 	in      Installer
 	ctx     context.Context
-	req     moduleRequest
+	req     request.Module
 	results map[string]report.Tool
 	built   *built
+	// retry repeats this module's request. One line serves the built
+	// change, the claim, and the timeout fix.
+	retry string
 }
 
 func (w *work) set(t report.Tool) { w.results[t.Name] = t }
 
-func (w *work) failAll(specs []Spec, err error) {
+func (w *work) failAll(specs []request.Spec, err error) {
 	for _, s := range specs {
 		w.set(failed(s, err))
 	}
@@ -155,82 +156,31 @@ func (w *work) failAll(specs []Spec, err error) {
 
 func (w *work) run() {
 	in, req := w.in, w.req
-	if err := in.Engine.Settle(w.ctx, req.module); err != nil {
-		w.failAll(req.specs, err)
+	w.retry = retryLine(req.Specs)
+	if err := in.Engine.Settle(w.ctx, req.Path); err != nil {
+		w.failAll(req.Specs, err)
 		return
 	}
-
-	// Every record of the module is read, requested or not, because each
-	// one holds the module's version. A file that cannot be read concerns
-	// only its own binary, and its record still counts.
-	statuses := map[string]record.Status{}
-	unreadable := map[string]error{}
-	invalid := map[string]error{}
-	var firstInvalid error
-	var recorded []string
-	for _, tool := range index.Tools() {
-		if tool.Module != req.module {
-			continue
-		}
-		st, err := in.Engine.Store.Inspect(tool)
-		if err != nil {
-			in.logger().Debug("tool inspection failed", "tool", tool.Name, "error", err)
-		} else {
-			in.logger().Debug("tool inspected", "tool", tool.Name, "state", st.State, "path", st.Path)
-		}
-		if err != nil && fault.Payload(err).Code == codes.RecordInvalid.String() {
-			invalid[tool.Name] = err
-			if firstInvalid == nil {
-				firstInvalid = err
-			}
-			continue
-		}
-		if err != nil {
-			unreadable[tool.Name] = err
-		} else if st.State == record.StatePending {
-			err := fault.CodeConflict.New(fmt.Sprintf("another p3bot run changed %s while this one was settling it", tool.Name),
-				"retry: p3bot install "+strings.Join(Names(req.specs), " "))
-			w.failAll(req.specs, err)
-			return
-		}
-		statuses[tool.Name] = st
-		if st.Record != nil && st.Record.Installed != nil && !slices.Contains(recorded, st.Record.Installed.Version) {
-			recorded = append(recorded, st.Record.Installed.Version)
+	mod := in.Engine.Store.InspectModule(req.Path)
+	for _, t := range index.Tools() {
+		if st, ok := mod.Status[t.Name]; ok {
+			in.logger().Debug("tool inspected", "tool", t.Name, "state", st.State, "path", st.Path, "error", mod.Unreadable[t.Name])
 		}
 	}
-	// An invalid sibling record hides the module's version, so it blocks
-	// every binary of the module, each with the error naming the files to
-	// repair.
-	if firstInvalid != nil {
-		for _, s := range req.specs {
-			if own := invalid[s.Tool.Name]; own != nil {
-				w.set(failed(s, own))
-			} else {
-				w.set(failed(s, firstInvalid))
-			}
+	if mod.Blocked(w.retry) != nil {
+		for _, s := range req.Specs {
+			w.set(failed(s, mod.BlockedFor(s.Tool.Name, w.retry)))
 		}
 		return
 	}
-	if len(recorded) > 1 {
-		w.failAll(req.specs, fault.CodeConflict.New(
-			fmt.Sprintf("the records of %s's binaries name different versions (%s)", req.module, strings.Join(recorded, ", ")), "p3bot doctor"))
-		return
-	}
-	recVersion, recTool := "", ""
-	if len(recorded) == 1 {
-		recVersion = recorded[0]
-		for _, tool := range index.Tools() {
-			if st := statuses[tool.Name]; tool.Module == req.module && st.Record != nil && recTool == "" {
-				recTool = tool.Name
-			}
-		}
-	}
-	pin := req.pin
+	statuses, unreadable := mod.Status, mod.Unreadable
+	recVersion, recTool := mod.Version, mod.VersionTool
+	pin := req.Pin
 	exact := pin != "" && semver.IsValid(pin) && semver.Canonical(pin) == pin
 
-	var toBuild, toCheck []Spec
-	var claim *Spec
-	for _, s := range req.specs {
+	var toBuild, toCheck []request.Spec
+	var claim *request.Spec
+	for _, s := range req.Specs {
 		if err := unreadable[s.Tool.Name]; err != nil {
 			w.set(failed(s, err))
 			continue
@@ -279,54 +229,47 @@ func (w *work) run() {
 	if query == "" {
 		query = "latest"
 	}
-	in.progress(fmt.Sprintf("resolving %s@%s", req.module, query))
-	mod, err := resolve.Load(w.ctx, in.Engine.Runner, req.module, query)
+	in.progress(fmt.Sprintf("resolving %s@%s", req.Path, query))
+	resolved, err := resolve.Load(w.ctx, in.Engine.Runner, req.Path, query)
 	if err != nil {
 		w.failAll(append(toBuild, toCheck...), err)
 		return
 	}
 	for _, s := range toCheck {
 		st := statuses[s.Tool.Name]
-		if v := st.Record.Installed.Version; mod.Version == v {
+		if v := st.Record.Installed.Version; resolved.Version == v {
 			w.set(report.Tool{Name: s.Tool.Name, Status: report.Existing, Version: v, Path: st.Path})
 		} else {
-			w.set(failed(s, versionConflict(s.Tool.Name, s.Tool.Name, v, mod.Version)))
+			w.set(failed(s, versionConflict(s.Tool.Name, s.Tool.Name, v, resolved.Version)))
 		}
 	}
-	if recVersion != "" && mod.Version != recVersion {
+	if recVersion != "" && resolved.Version != recVersion {
 		for _, s := range toBuild {
-			w.set(failed(s, versionConflict(s.Tool.Name, recTool, recVersion, mod.Version)))
+			w.set(failed(s, versionConflict(s.Tool.Name, recTool, recVersion, resolved.Version)))
 		}
 		return
 	}
-	w.build(toBuild, statuses, mod)
+	w.build(toBuild, statuses, resolved)
 }
 
 // build checks the preconditions of each tool to build, then builds the
 // rest of the module in one go install.
-func (w *work) build(specs []Spec, statuses map[string]record.Status, mod resolve.Module) {
+func (w *work) build(specs []request.Spec, statuses map[string]record.Status, mod resolve.Module) {
 	in := w.in
-	platform := in.Engine.GOOS + "/" + in.Engine.GOARCH
-	if !slices.Contains(mod.Manifest.Platforms, platform) {
-		w.failAll(specs, codes.PlatformUnsupported.New(
-			fmt.Sprintf("%s@%s does not support %s", mod.Path, mod.Version, platform),
-			"install on one of the supported platforms").WithValidValues(mod.Manifest.Platforms...))
+	if err := mod.Supports(in.Engine.GOOS, in.Engine.GOARCH); err != nil {
+		w.failAll(specs, err)
 		return
 	}
-	ch := txn.Change{Module: mod.Path, Version: mod.Version, GoRequires: mod.GoRequires, Manifest: string(mod.Manifest.Source())}
-	var placed []Spec
+	ch := txn.Change{Module: mod.Path, Version: mod.Version, GoRequires: mod.GoRequires, Manifest: string(mod.Manifest.Source()),
+		Retry: w.retry}
+	var placed []request.Spec
 	for _, s := range specs {
-		bin, ok := mod.Manifest.Binaries[s.Tool.Name]
+		pkg, ok := mod.Package(s.Tool.Name)
 		if !ok {
-			declared := make([]string, 0, len(mod.Manifest.Binaries))
-			for name := range mod.Manifest.Binaries {
-				declared = append(declared, name)
-			}
-			sort.Strings(declared)
 			w.set(failed(s, fault.CodeNotFound.New(
 				fmt.Sprintf("%s@%s does not declare the binary %s", mod.Path, mod.Version, s.Tool.Name),
 				"install one of the binaries this version declares, or a version that declares "+s.Tool.Name).
-				WithValidValues(declared...)))
+				WithValidValues(mod.Binaries()...)))
 			continue
 		}
 		st := statuses[s.Tool.Name]
@@ -335,7 +278,7 @@ func (w *work) build(specs []Spec, statuses map[string]record.Status, mod resolv
 			continue
 		}
 		ch.Targets = append(ch.Targets, txn.Target{
-			Tool: s.Tool, Path: st.Path, Package: importPath(mod.Path, bin.Package), Record: st.Record, SHA256: st.SHA256,
+			Tool: s.Tool, Path: st.Path, Package: pkg, Record: st.Record, SHA256: st.SHA256,
 		})
 		placed = append(placed, s)
 	}
@@ -349,12 +292,12 @@ func (w *work) build(specs []Spec, statuses map[string]record.Status, mod resolv
 	w.installed(placed, statuses, mod)
 }
 
-func (w *work) installed(specs []Spec, statuses map[string]record.Status, mod resolve.Module) {
+func (w *work) installed(specs []request.Spec, statuses map[string]record.Status, mod resolve.Module) {
 	b := &built{manifest: mod.Manifest}
 	for _, s := range specs {
 		t := report.Tool{Name: s.Tool.Name, Status: report.Installed, Version: mod.Version, Path: statuses[s.Tool.Name].Path}
 		if mod.Manifest.Binaries[s.Tool.Name].Skill {
-			t.Next = append(t.Next, report.Next{Command: s.Tool.Name + " skill install", Reason: "install the agent skill"})
+			t.Next = append(t.Next, report.SkillHint(s.Tool.Name))
 		}
 		w.set(t)
 		b.tools = append(b.tools, s.Tool.Name)
@@ -365,7 +308,7 @@ func (w *work) installed(specs []Spec, statuses map[string]record.Status, mod re
 // claim records the running p3bot as installed when the bootstrap go
 // install placed it at the target: the file must be the running binary,
 // built by go install from a published version of p3bot.
-func (w *work) claim(s Spec, st record.Status, exact bool) {
+func (w *work) claim(s request.Spec, st record.Status, exact bool) {
 	in := w.in
 	info, err := binfo.Read(st.Path)
 	if err != nil || info.Module != record.SelfModule || in.Executable == "" || !pathcheck.SameFile(st.Path, in.Executable) {
@@ -389,7 +332,7 @@ func (w *work) claim(s Spec, st record.Status, exact bool) {
 			fmt.Sprintf("%s is p3bot %s, the running copy, not %s", st.Path, info.Version, version),
 			"p3bot install p3bot, then p3bot update p3bot@"+version).WithDetails([2]string{"path", st.Path}, [2]string{"build", info.String()})
 	}
-	query := w.req.pin
+	query := w.req.Pin
 	if exact && query != info.Version {
 		w.set(failed(s, pinFix(query)))
 		return
@@ -409,7 +352,7 @@ func (w *work) claim(s Spec, st record.Status, exact bool) {
 		w.set(failed(s, pinFix(mod.Version)))
 		return
 	}
-	bin, ok := mod.Manifest.Binaries[s.Tool.Name]
+	pkg, ok := mod.Package(s.Tool.Name)
 	if !ok {
 		w.set(failed(s, fault.CodeNotFound.New(fmt.Sprintf("%s@%s does not declare the binary %s", mod.Path, mod.Version, s.Tool.Name),
 			"install a version of p3bot that declares it")))
@@ -417,16 +360,17 @@ func (w *work) claim(s Spec, st record.Status, exact bool) {
 	}
 	_, err = in.Engine.Claim(w.ctx, txn.Change{
 		Module: mod.Path, Version: mod.Version, GoRequires: mod.GoRequires, Manifest: string(mod.Manifest.Source()),
-		Targets: []txn.Target{{Tool: s.Tool, Path: st.Path, Package: importPath(mod.Path, bin.Package), SHA256: st.SHA256}},
+		Retry:   w.retry,
+		Targets: []txn.Target{{Tool: s.Tool, Path: st.Path, Package: pkg, SHA256: st.SHA256}},
 	})
 	if err != nil {
 		w.set(failed(s, err))
 		return
 	}
-	w.installed([]Spec{s}, map[string]record.Status{s.Tool.Name: st}, mod)
+	w.installed([]request.Spec{s}, map[string]record.Status{s.Tool.Name: st}, mod)
 }
 
-func failed(s Spec, err error) report.Tool {
+func failed(s request.Spec, err error) report.Tool {
 	return report.Tool{Name: s.Tool.Name, Status: report.Failed, Err: err}
 }
 
@@ -450,26 +394,18 @@ func unrecorded(tool index.Tool, path string) error {
 		WithDetails([2]string{"path", path}, [2]string{"build", what})
 }
 
-// importPath is the import path of a manifest package: "." or "./" and a
-// path below the module root.
-func importPath(module, pkg string) string {
-	return module + strings.TrimPrefix(pkg, ".")
-}
-
-func (in Installer) owned(tool string) bool {
-	t, ok := index.Lookup(tool)
-	if !ok {
-		return false
-	}
-	st, err := in.Engine.Store.Inspect(t)
-	return err == nil && st.State == record.StateOwned
-}
-
 func (in Installer) latest(module string) string {
 	if in.Latest == nil {
 		return ""
 	}
 	return in.Latest(module)
+}
+
+// retryLine is the command that repeats this module's request. Version
+// queries are quoted: a pin such as <v0.4 is a valid query and a shell
+// redirection when pasted bare.
+func retryLine(specs []request.Spec) string {
+	return shellquote.Join(append([]string{"p3bot", "install"}, request.Args(specs)...))
 }
 
 func (in Installer) progress(msg string) {

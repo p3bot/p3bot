@@ -17,6 +17,7 @@ import (
 	"github.com/p3bot/p3bot/internal/install"
 	"github.com/p3bot/p3bot/internal/latest"
 	"github.com/p3bot/p3bot/internal/report"
+	"github.com/p3bot/p3bot/internal/request"
 	"github.com/p3bot/p3bot/internal/txn"
 )
 
@@ -96,7 +97,7 @@ func (a *app) runInstall(ctx context.Context, args []string, all bool, timeout t
 	r := in.Run(ctx, specs)
 
 	var deferred error
-	if !slices.Contains(install.Names(specs), config.Name) {
+	if !slices.Contains(request.Names(specs), config.Name) {
 		deferred = a.self.deferred
 	}
 	return a.report(r, home, "p3bot install", deferred)

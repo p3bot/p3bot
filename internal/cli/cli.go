@@ -37,6 +37,9 @@ type system struct {
 	environ func() []string
 	// executable is the running binary's path.
 	executable func() (string, error)
+	// exec replaces the process with the program at path, as
+	// syscall.Exec, returning only when it failed.
+	exec func(path string, argv, env []string) error
 }
 
 func osSystem() system {
@@ -54,6 +57,7 @@ func osSystem() system {
 		version:    version.Resolve(""),
 		environ:    os.Environ,
 		executable: os.Executable,
+		exec:       execBinary,
 	}
 }
 
@@ -93,6 +97,7 @@ func run(ctx context.Context, args []string, sys system) error {
 }
 
 func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) error {
+	a.args = args
 	root.SetArgs(args)
 	root.SetOut(a.stdout)
 	root.SetErr(a.sys.stderr)

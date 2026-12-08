@@ -10,12 +10,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/clikit/filelock"
 	"github.com/p3bot/x/clikit/xdg"
 
+	"github.com/p3bot/p3bot/internal/codes"
 	"github.com/p3bot/p3bot/internal/index"
 )
 
@@ -102,6 +105,96 @@ func (s Store) Inspect(tool index.Tool) (Status, error) {
 		st.State = StateModified
 	}
 	return st, nil
+}
+
+// Owns reports whether p3bot installed tool and its file is intact. Anything
+// p3bot cannot tell, including an unreadable record, is not owned.
+func (s Store) Owns(tool string) bool {
+	t, ok := index.Lookup(tool)
+	if !ok {
+		return false
+	}
+	st, err := s.Inspect(t)
+	return err == nil && st.State == StateOwned
+}
+
+// Module is the state of every binary of one module. Each record holds the
+// module's version, so no binary of it is decided until all are read.
+type Module struct {
+	Path string
+	// Status holds the state of each binary whose record can be trusted,
+	// by name. A binary whose file cannot be read is here with its record,
+	// and in Unreadable.
+	Status map[string]Status
+	// Unreadable holds the failure to read a binary's file. It concerns
+	// only that binary, and its record still counts.
+	Unreadable map[string]error
+	// Invalid holds the RECORD_INVALID error of each untrustworthy record.
+	Invalid map[string]error
+	// Version is the version the finished records name, empty when none
+	// does, and VersionTool a binary recorded at it.
+	Version, VersionTool string
+
+	firstInvalid error
+	versions     []string
+	pending      string
+}
+
+// InspectModule inspects every binary of module, in index order.
+func (s Store) InspectModule(module string) Module {
+	m := Module{Path: module, Status: map[string]Status{}, Unreadable: map[string]error{}, Invalid: map[string]error{}}
+	for _, tool := range index.Tools() {
+		if tool.Module != module {
+			continue
+		}
+		st, err := s.Inspect(tool)
+		if err != nil && fault.Payload(err).Code == codes.RecordInvalid.String() {
+			m.Invalid[tool.Name] = err
+			if m.firstInvalid == nil {
+				m.firstInvalid = err
+			}
+			continue
+		}
+		if err != nil {
+			m.Unreadable[tool.Name] = err
+		} else if st.State == StatePending && m.pending == "" {
+			m.pending = tool.Name
+		}
+		m.Status[tool.Name] = st
+		if st.Record != nil && st.Record.Installed != nil && !slices.Contains(m.versions, st.Record.Installed.Version) {
+			m.versions = append(m.versions, st.Record.Installed.Version)
+			if m.Version == "" {
+				m.Version, m.VersionTool = st.Record.Installed.Version, tool.Name
+			}
+		}
+	}
+	return m
+}
+
+// Blocked returns why no binary of the module may change, or nil: an invalid
+// record, which hides the module's version, a change still in flight, or
+// records naming different versions. retry is the command that retries.
+func (m Module) Blocked(retry string) error {
+	switch {
+	case m.firstInvalid != nil:
+		return m.firstInvalid
+	case m.pending != "":
+		return fault.CodeConflict.New(fmt.Sprintf("another p3bot run changed %s while this one was settling it", m.pending),
+			"retry: "+retry)
+	case len(m.versions) > 1:
+		return fault.CodeConflict.New(
+			fmt.Sprintf("the records of %s's binaries name different versions (%s)", m.Path, strings.Join(m.versions, ", ")), "p3bot doctor")
+	}
+	return nil
+}
+
+// BlockedFor is Blocked as reported for tool: its own record's error when
+// that is an invalid one, since it names the files to repair.
+func (m Module) BlockedFor(tool, retry string) error {
+	if err := m.Invalid[tool]; err != nil {
+		return err
+	}
+	return m.Blocked(retry)
 }
 
 // HashFile returns the SHA-256 of the file at path, and whether one exists.

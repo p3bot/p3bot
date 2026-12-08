@@ -40,6 +40,8 @@ type installHarness struct {
 	env  map[string]string
 	g    *gotooltest.Go
 	exe  string
+	// exec stands in for replacing the process, when set.
+	exec func(path string, argv, env []string) error
 }
 
 func newInstallHarness(t *testing.T) *installHarness {
@@ -83,6 +85,9 @@ func (h *installHarness) run(args ...string) result {
 	sys := testSystem(h.env, &stdout, &stderr)
 	if h.exe != "" {
 		sys.executable = func() (string, error) { return h.exe, nil }
+	}
+	if h.exec != nil {
+		sys.exec = h.exec
 	}
 	a := newApp(sys)
 	err := a.execute(context.Background(), a.newRoot(), args)

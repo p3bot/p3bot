@@ -80,6 +80,9 @@ type Change struct {
 	// Manifest is the version's p3bot.cue text.
 	Manifest string
 	Targets  []Target
+	// Retry is the command that retries this change, named in the fix when
+	// a target changes under it. Empty names none.
+	Retry string
 }
 
 func (ch Change) names() []string {
@@ -323,9 +326,12 @@ func (e Engine) recheck(ch Change) error {
 			return err
 		}
 		if !reflect.DeepEqual(r, t.Record) || sum != t.SHA256 {
+			fix := "retry the command"
+			if ch.Retry != "" {
+				fix = "retry: " + ch.Retry
+			}
 			return fault.CodeConflict.New(
-				fmt.Sprintf("%s changed while %s@%s was being built, so nothing was changed", t.Path, ch.Module, ch.Version),
-				"retry: p3bot install "+strings.Join(ch.names(), " "))
+				fmt.Sprintf("%s changed while %s@%s was being built, so nothing was changed", t.Path, ch.Module, ch.Version), fix)
 		}
 	}
 	return nil

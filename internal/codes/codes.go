@@ -51,4 +51,10 @@ const (
 	// HandoffFailed is a self-update whose new p3bot could not be started
 	// to update the rest, so the p3bot that committed it did.
 	HandoffFailed = "HANDOFF_FAILED"
+	// ChangePending is a record whose change has not finished. Another
+	// p3bot run may still be making it.
+	ChangePending = "CHANGE_PENDING"
+	// HomeUnknown is a home directory that cannot be read, so facts that
+	// depend on it are unknown.
+	HomeUnknown = "HOME_UNKNOWN"
 )

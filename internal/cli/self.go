@@ -14,6 +14,7 @@ import (
 	"github.com/p3bot/p3bot/internal/codes"
 	"github.com/p3bot/p3bot/internal/config"
 	"github.com/p3bot/p3bot/internal/index"
+	"github.com/p3bot/p3bot/internal/inventory"
 	"github.com/p3bot/p3bot/internal/pathcheck"
 	"github.com/p3bot/p3bot/internal/record"
 	"github.com/p3bot/p3bot/internal/shellquote"
@@ -45,7 +46,7 @@ func (a *app) checkSelf(cmd *cobra.Command, args []string) error {
 		if mut {
 			return err
 		}
-		a.warnings = append(a.warnings, asWarning(err))
+		a.warnings = append(a.warnings, fault.Payload(err).Warning())
 		return nil
 	}
 	if r == nil {
@@ -59,10 +60,10 @@ func (a *app) checkSelf(cmd *cobra.Command, args []string) error {
 		// A first install of p3bot is in flight or was interrupted. Which
 		// copy is p3bot's is in doubt until it settles, and installing p3bot
 		// settles it.
-		unfinished := unfinishedSelfErr(r.Path)
+		unfinished := inventory.UnfinishedSelf(r.Path)
 		switch {
 		case !mut:
-			a.warnings = append(a.warnings, asWarning(unfinished))
+			a.warnings = append(a.warnings, fault.Payload(unfinished).Warning())
 			return nil
 		case installs(cmd, args, config.Name, false):
 			return nil
@@ -77,7 +78,7 @@ func (a *app) checkSelf(cmd *cobra.Command, args []string) error {
 		stray := strayErr(running, err, r.Path, gone)
 		switch {
 		case !mut:
-			a.warnings = append(a.warnings, asWarning(stray))
+			a.warnings = append(a.warnings, fault.Payload(stray).Warning())
 			return nil
 		case gone && installs(cmd, args, config.Name, true):
 			a.log.Debug("another p3bot repairs the recorded one", "running", running, "recorded", r.Path)
@@ -86,20 +87,12 @@ func (a *app) checkSelf(cmd *cobra.Command, args []string) error {
 		return stray
 	}
 	if f := pathcheck.Check(config.Name, r.Path, a.sys.getenv("PATH")); f != nil {
-		a.warnings = append(a.warnings, asWarning(f.Err()))
+		a.warnings = append(a.warnings, fault.Payload(f.Err()).Warning())
 		if mut {
 			a.self.deferred = f.Err()
 		}
 	}
 	return nil
-}
-
-// unfinishedSelfErr reports p3bot's record holding a first install that has
-// not finished, so no copy of p3bot is recorded yet.
-func unfinishedSelfErr(path string) error {
-	return fault.CodeConflict.New(
-		fmt.Sprintf("p3bot's first install at %s has not finished, so no copy of p3bot is recorded yet; only p3bot install p3bot may change anything until it does", path),
-		"finish it: p3bot install p3bot").WithDetails([2]string{"recorded", path})
 }
 
 func strayErr(running string, runErr error, recorded string, gone bool) error {
@@ -148,9 +141,4 @@ func updates(cmd *cobra.Command, args []string, tool string) bool {
 		name, _, _ := strings.Cut(arg, "@")
 		return name == tool
 	})
-}
-
-func asWarning(err error) fault.WarningPayload {
-	p := fault.Payload(err)
-	return fault.WarningPayload{Code: p.Code, Message: p.Message, Fix: p.Fix, Details: p.Details}
 }

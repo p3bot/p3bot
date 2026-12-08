@@ -366,3 +366,37 @@ func requireCode(t *testing.T, err error, code string) *fault.ErrorPayload {
 	}
 	return p
 }
+
+func TestGoEnv(t *testing.T) {
+	t.Parallel()
+	t.Run("values", func(t *testing.T) {
+		t.Parallel()
+		g := gotooltest.New(t, gotooltest.Response{Stdout: `{"GOBIN":"","GOPROXY":"https://proxy.golang.org,direct","GOVERSION":"go1.27.1"}`})
+		got, err := runner(t, g).GoEnv(context.Background(), "GOVERSION", "GOBIN", "GOPROXY", "GOFLAGS")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"GOVERSION": "go1.27.1", "GOBIN": "", "GOPROXY": "https://proxy.golang.org,direct", "GOFLAGS": ""}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("GoEnv() = %v, want %v", got, want)
+		}
+		if want := []string{"env", "-json", "GOVERSION", "GOBIN", "GOPROXY", "GOFLAGS"}; !reflect.DeepEqual(g.Last(t).Args, want) {
+			t.Errorf("args = %q, want %q", g.Last(t).Args, want)
+		}
+	})
+	t.Run("go fails", func(t *testing.T) {
+		t.Parallel()
+		g := gotooltest.New(t, gotooltest.Response{Exit: 1, Stderr: "go: GOPROXY list is not the empty string, but contains no entries\n"})
+		_, err := runner(t, g).GoEnv(context.Background(), "GOVERSION")
+		requireCode(t, err, fault.CodeUnknown.String())
+		if p := fault.Payload(err); !strings.Contains(p.Message, "GOPROXY list") || p.Fix == "" {
+			t.Errorf("payload = %+v, want go's text and a fix", p)
+		}
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		t.Parallel()
+		g := gotooltest.New(t, gotooltest.Response{Stdout: "not json"})
+		_, err := runner(t, g).GoEnv(context.Background(), "GOVERSION")
+		requireCode(t, err, fault.CodeUnknown.String())
+	})
+}

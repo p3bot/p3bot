@@ -47,8 +47,7 @@ func Parse(command string, args []string) ([]Spec, error) {
 		}
 	}
 	if len(unknown) > 0 {
-		return nil, fault.CodeNotFound.New(fmt.Sprintf("p3bot does not manage %s", strings.Join(unknown, ", ")),
-			"name tools from the valid values").WithValidValues(index.Names()...)
+		return nil, Unmanaged(unknown...)
 	}
 	for _, s := range specs {
 		for _, o := range specs {
@@ -60,6 +59,13 @@ func Parse(command string, args []string) ([]Spec, error) {
 		}
 	}
 	return specs, nil
+}
+
+// Unmanaged is the NOT_FOUND error for names the index does not hold, with
+// every managed name as the valid values.
+func Unmanaged(names ...string) error {
+	return fault.CodeNotFound.New(fmt.Sprintf("p3bot does not manage %s", strings.Join(names, ", ")),
+		"name tools from the valid values").WithValidValues(index.Names()...)
 }
 
 // Names returns the tool names of specs, for a retry command.

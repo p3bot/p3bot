@@ -1,6 +1,7 @@
 package deps_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,5 +134,65 @@ func TestToolDependencyIgnoresPath(t *testing.T) {
 	}
 	if !found {
 		t.Error("webctl on PATH satisfied a tool dependency")
+	}
+}
+
+func TestCheck(t *testing.T) {
+	t.Parallel()
+	m := parse(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "chromium"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := deps.Env{PATH: bin, GOOS: "linux", Owned: func(tool string) bool { return tool == "webctl" }}
+	got := deps.Check(m, env)
+	if len(got) != 3 {
+		t.Fatalf("statuses = %+v, want three", got)
+	}
+	want := []struct {
+		name  string
+		found bool
+		path  string
+	}{
+		{"browser", true, filepath.Join(bin, "chromium")},
+		{"control", true, ""},
+		{"future", false, ""},
+	}
+	for i, w := range want {
+		if s := got[i]; s.Name != w.name || s.Found != w.found || s.Path != w.path {
+			t.Errorf("status %d = %+v, want %+v", i, s, w)
+		}
+	}
+	if fix := got[2].Fix("linux"); fix != "p3bot update p3bot, then p3bot install zzz" {
+		t.Errorf("fix = %q", fix)
+	}
+	if fix := got[0].Fix("darwin"); fix != "brew install --cask chromium" {
+		t.Errorf("darwin fix = %q", fix)
+	}
+}
+
+func TestCheckHomeUnknown(t *testing.T) {
+	t.Parallel()
+	m := parse(t)
+	env := deps.Env{PATH: t.TempDir(), GOOS: "linux", HomeErr: errors.New("$HOME is not defined"), Owned: func(string) bool { return true }}
+	got := deps.Check(m, env)
+	if b := got[0]; b.Name != "browser" || b.Found || !b.Unknown {
+		t.Errorf("browser = %+v, want unknown", b)
+	}
+	if w := deps.Missing(m, []string{"snag"}, env); len(w) != 0 {
+		t.Errorf("Missing = %+v, want no warning for an unchecked dependency", w)
+	}
+	w := deps.HomeUnknown(got, env)
+	if w == nil || w.Code != codes.HomeUnknown || w.Fix == "" || !strings.Contains(w.Message, "browser") || !strings.Contains(w.Message, "$HOME is not defined") {
+		t.Errorf("HomeUnknown = %+v", w)
+	}
+
+	env.Home = t.TempDir()
+	got = deps.Check(m, env)
+	if b := got[0]; b.Found || b.Unknown {
+		t.Errorf("browser with a home = %+v, want missing", b)
+	}
+	if w := deps.HomeUnknown(got, env); w != nil {
+		t.Errorf("HomeUnknown with a home = %+v", w)
 	}
 }

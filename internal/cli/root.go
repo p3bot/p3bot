@@ -2,6 +2,7 @@ package cli
 
 import (
 	"log/slog"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,7 +170,7 @@ func (a *app) newRoot() *cobra.Command {
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd(), a.newInstallCmd(), a.newUninstallCmd(), a.newUpdateCmd())
+	root.AddCommand(a.newCompletionCmd(), a.newEnvCmd(), a.newGetCmd(), a.newInstallCmd(), a.newListCmd(), a.newUninstallCmd(), a.newUpdateCmd())
 	return root
 }
 
@@ -205,8 +206,7 @@ func (a *app) setup(cmd *cobra.Command, args []string) error {
 
 // data writes the run's successful reply with the queued warnings.
 func (a *app) data(v any, warnings ...fault.WarningPayload) error {
-	w := append(slices.Clone(a.warnings), warnings...)
-	a.warnings = nil
+	w := a.takeWarnings(warnings)
 	return a.output().Data(v, w...)
 }
 
@@ -216,10 +216,22 @@ func (a *app) withWarnings(err error) error {
 	if len(a.warnings) == 0 {
 		return err
 	}
-	v, w, _ := fault.Result(err)
-	err = fault.WithResult(err, v, append(slices.Clone(a.warnings), w...)...)
+	v, carried, _ := fault.Result(err)
+	return fault.WithResult(err, v, a.takeWarnings(carried)...)
+}
+
+// takeWarnings empties the queue and returns it followed by more, each
+// warning once: p3bot's invalid record, say, is found by the
+// start-of-command check and again by list.
+func (a *app) takeWarnings(more []fault.WarningPayload) []fault.WarningPayload {
+	var out []fault.WarningPayload
+	for _, x := range slices.Concat(a.warnings, more) {
+		if !slices.ContainsFunc(out, func(y fault.WarningPayload) bool { return reflect.DeepEqual(x, y) }) {
+			out = append(out, x)
+		}
+	}
 	a.warnings = nil
-	return err
+	return out
 }
 
 // hint queues msg to follow the run's reply.

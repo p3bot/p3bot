@@ -249,6 +249,32 @@ func (r Runner) Latest(ctx context.Context, path string) (string, error) {
 	return m.Version, nil
 }
 
+// GoEnv returns go's values for the named variables, as go env reports them
+// in this environment. Every name is in the result; one go does not know is
+// empty.
+func (r Runner) GoEnv(ctx context.Context, names ...string) (map[string]string, error) {
+	what := "go env " + strings.Join(names, " ")
+	out, err := r.run(ctx, nil, append([]string{"env", "-json"}, names...)...)
+	if err != nil {
+		return nil, err
+	}
+	if out.exited {
+		return nil, classify(what, out.stderr)
+	}
+	if out.stdoutOver {
+		return nil, out.overflow()
+	}
+	vals := map[string]string{}
+	if err := json.Unmarshal(out.stdout, &vals); err != nil {
+		return nil, unknown(what, fmt.Sprintf("unreadable go env output: %v", err))
+	}
+	res := make(map[string]string, len(names))
+	for _, n := range names {
+		res[n] = vals[n]
+	}
+	return res, nil
+}
+
 // Build is one go install of packages from a single module version.
 type Build struct {
 	Module  string

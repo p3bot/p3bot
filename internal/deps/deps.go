@@ -22,83 +22,156 @@ import (
 type Env struct {
 	// PATH is searched for a program dependency's any_of names.
 	PATH string
-	// Home expands ~/ in a dependency's paths.
-	Home string
-	GOOS string
+	// Home expands ~/ in a dependency's paths. When it is empty, a ~/ path
+	// cannot be checked, and HomeErr, when set, says why.
+	Home    string
+	HomeErr error
+	GOOS    string
 	// Owned reports whether p3bot installed the named tool and its file is
 	// intact. A tool dependency is checked only this way, never on PATH.
 	Owned func(tool string) bool
 }
 
-// Missing returns a warning for each dependency in m that env lacks, naming
-// tools as the binaries that need it, in dependency name order.
-func Missing(m manifest.Manifest, tools []string, env Env) []fault.WarningPayload {
+// Status is one declared dependency and whether it was found.
+type Status struct {
+	Name       string
+	Dependency manifest.Dependency
+	Found      bool
+	// Unknown is a program dependency not found anywhere p3bot could look,
+	// with a ~/ path left unchecked because the home directory is unknown.
+	// Found is false, and the dependency is not known to be missing.
+	Unknown bool
+	// Path is where a program dependency was found, empty for a tool
+	// dependency or one not found.
+	Path string
+}
+
+// Check reports each dependency in m against env, in dependency name order.
+func Check(m manifest.Manifest, env Env) []Status {
 	names := make([]string, 0, len(m.Dependencies))
 	for name := range m.Dependencies {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var out []fault.WarningPayload
-	for _, name := range names {
+	out := make([]Status, len(names))
+	for i, name := range names {
 		d := m.Dependencies[name]
+		s := Status{Name: name, Dependency: d}
 		if d.IsTool() {
-			if env.Owned == nil || !env.Owned(d.Tool) {
-				out = append(out, toolWarning(name, d, tools))
-			}
-			continue
+			s.Found = env.Owned != nil && env.Owned(d.Tool)
+		} else {
+			s.Path, s.Found, s.Unknown = env.find(d)
 		}
-		if !env.found(d) {
-			out = append(out, programWarning(name, d, tools, env.GOOS))
+		out[i] = s
+	}
+	return out
+}
+
+// Fix is how to obtain the dependency on goos.
+func (s Status) Fix(goos string) string {
+	d := s.Dependency
+	if d.IsTool() {
+		if _, ok := index.Lookup(d.Tool); !ok {
+			return "p3bot update p3bot, then p3bot install " + d.Tool
+		}
+		return "p3bot install " + d.Tool
+	}
+	if goos == "darwin" {
+		return d.Obtain.Darwin
+	}
+	return d.Obtain.Linux
+}
+
+// Missing returns a warning for each dependency in m that env lacks, naming
+// tools as the binaries that need it, in dependency name order.
+func Missing(m manifest.Manifest, tools []string, env Env) []fault.WarningPayload {
+	var out []fault.WarningPayload
+	for _, s := range Check(m, env) {
+		switch {
+		case s.Found, s.Unknown:
+		case s.Dependency.IsTool():
+			out = append(out, toolWarning(s, tools))
+		default:
+			out = append(out, programWarning(s, tools, env.GOOS))
 		}
 	}
 	return out
 }
 
-func (env Env) found(d manifest.Dependency) bool {
+// find returns where d was found. Not found, unknown reports that a ~/ path
+// went unchecked because Home is empty.
+func (env Env) find(d manifest.Dependency) (path string, found, unknown bool) {
 	for _, cmd := range d.AnyOf {
-		if _, ok := pathcheck.Find(cmd, env.PATH); ok {
-			return true
+		if p, ok := pathcheck.Find(cmd, env.PATH); ok {
+			return p, true, false
 		}
 	}
 	for _, p := range d.Paths[env.GOOS] {
 		if rest, ok := strings.CutPrefix(p, "~/"); ok {
 			if env.Home == "" {
+				unknown = true
 				continue
 			}
 			p = filepath.Join(env.Home, rest)
 		}
 		if pathcheck.Runnable(p) {
-			return true
+			return p, true, false
 		}
 	}
-	return false
+	return "", false, unknown
 }
 
-func programWarning(name string, d manifest.Dependency, tools []string, goos string) fault.WarningPayload {
+// HomeUnknown is the warning for statuses left Unknown because the home
+// directory is unknown, naming each such dependency. It is nil when none is.
+func HomeUnknown(statuses []Status, env Env) *fault.WarningPayload {
+	var names []string
+	for _, s := range statuses {
+		if s.Unknown {
+			names = append(names, s.Name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	cause := "no home directory is set"
+	if env.HomeErr != nil {
+		cause = env.HomeErr.Error()
+	}
+	return &fault.WarningPayload{
+		Code: codes.HomeUnknown,
+		Message: fmt.Sprintf("cannot tell whether %s %s present, because the home directory cannot be read: %s",
+			strings.Join(names, ", "), isAre(names), cause),
+		Fix:     "set HOME to your home directory and rerun",
+		Details: fault.Details{{"dependencies", strings.Join(names, ",")}},
+	}
+}
+
+func isAre(names []string) string {
+	if len(names) == 1 {
+		return "is"
+	}
+	return "are"
+}
+
+func programWarning(s Status, tools []string, goos string) fault.WarningPayload {
+	d := s.Dependency
 	looked := slices.Clone(d.AnyOf)
 	looked = append(looked, d.Paths[goos]...)
-	fix := d.Obtain.Linux
-	if goos == "darwin" {
-		fix = d.Obtain.Darwin
-	}
 	return fault.WarningPayload{
 		Code:    codes.DependencyMissing,
-		Message: fmt.Sprintf("%s %s %s (%s); none of %s was found", strings.Join(tools, ", "), needs(tools), name, d.Description, strings.Join(looked, ", ")),
-		Fix:     fix,
-		Details: fault.Details{{"dependency", name}},
+		Message: fmt.Sprintf("%s %s %s (%s); none of %s was found", strings.Join(tools, ", "), needs(tools), s.Name, d.Description, strings.Join(looked, ", ")),
+		Fix:     s.Fix(goos),
+		Details: fault.Details{{"dependency", s.Name}},
 	}
 }
 
-func toolWarning(name string, d manifest.Dependency, tools []string) fault.WarningPayload {
-	fix := "p3bot install " + d.Tool
-	if _, ok := index.Lookup(d.Tool); !ok {
-		fix = "p3bot update p3bot, then p3bot install " + d.Tool
-	}
+func toolWarning(s Status, tools []string) fault.WarningPayload {
+	d := s.Dependency
 	return fault.WarningPayload{
 		Code:    codes.DependencyMissing,
 		Message: fmt.Sprintf("%s %s %s (%s), which p3bot has not installed", strings.Join(tools, ", "), needs(tools), d.Tool, d.Description),
-		Fix:     fix,
-		Details: fault.Details{{"dependency", name}},
+		Fix:     s.Fix(""),
+		Details: fault.Details{{"dependency", s.Name}},
 	}
 }
 

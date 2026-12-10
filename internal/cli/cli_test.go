@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/p3bot/x/clikit/fault"
-	"github.com/p3bot/x/clikit/output"
 	"github.com/p3bot/x/clikit/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -55,7 +54,8 @@ func testEnv(t *testing.T, extra map[string]string) map[string]string {
 }
 
 // testSystem is a non-terminal run on Linux whose variables are env and
-// whose home directory is env["HOME"], unknown when that is unset.
+// whose home and working directories are env["HOME"] and env["PWD"],
+// each unknown when unset.
 func testSystem(env map[string]string, stdout, stderr io.Writer) system {
 	return system{
 		stdout: stdout,
@@ -69,6 +69,12 @@ func testSystem(env map[string]string, stdout, stderr io.Writer) system {
 				return "", errors.New("$HOME is not defined")
 			}
 			return env["HOME"], nil
+		},
+		workingDir: func() (string, error) {
+			if env["PWD"] == "" {
+				return "", errors.New("the working directory is unknown in tests")
+			}
+			return env["PWD"], nil
 		},
 		goos:    "linux",
 		goarch:  "amd64",
@@ -458,19 +464,6 @@ func TestData(t *testing.T) {
 	if r.exit != 1 || r.stdout != "" {
 		t.Errorf("non-renderer in text mode must fail: exit %d stdout %q", r.exit, r.stdout)
 	}
-}
-
-var _ output.TextRenderer = lines(nil)
-
-type lines []string
-
-func (l lines) RenderText(w io.Writer) error {
-	for _, s := range l {
-		if _, err := fmt.Fprintln(w, s); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // A cancellation no signal caused is rendered like any other uncoded error.

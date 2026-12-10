@@ -220,7 +220,7 @@ func TestReadOnlyCommandsChangeNothing(t *testing.T) {
 	writeConfigFile(t, h.env, "version_cache_ttl: \"2h\"\n")
 	dirs := []string{h.bin, filepath.Join(h.env["XDG_STATE_HOME"], "p3bot"), filepath.Join(h.env["XDG_CONFIG_HOME"], "p3bot")}
 	before := snapshot(t, dirs)
-	for _, args := range [][]string{{"list"}, {"ls", "--json"}, {"get", "tk"}, {"view", "tkv", "--json"}, {"get", "kagi"}, {"get", "snag"}, {"env"}, {"env", "--json"}} {
+	for _, args := range [][]string{{"list"}, {"ls", "--json"}, {"get", "tk"}, {"view", "tkv", "--json"}, {"get", "kagi"}, {"get", "snag"}, {"env"}, {"env", "--json"}, {"quickstart"}, {"quickstart", "--json"}, {"skill", "list"}} {
 		r := h.run(args...)
 		if r.exit != 0 {
 			t.Errorf("%v: exit %d: %s%s", args, r.exit, r.stdout, r.stderr)

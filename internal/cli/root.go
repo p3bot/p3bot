@@ -23,6 +23,9 @@ Run with no command, p3bot prints an offline summary: its version, how many
 tools are installed, the problems p3bot doctor's local checks find, and the
 AI agents on PATH. It never touches the network.
 
+AI agents: run p3bot skill for p3bot's agent contract, and p3bot quickstart
+for what to do next on this machine.
+
 Results go to stdout; warnings, hints, progress, and debug output go to
 stderr. With --json, stdout carries one envelope:
   {"status":"ok","data":...,"warnings":[
@@ -49,7 +52,12 @@ $XDG_CONFIG_HOME/p3bot when that is set. It accepts bin_dir (absolute or ~/
 path) and version_cache_ttl (such as 1h).`
 
 // skipConfig marks a command that must work with a broken configuration.
+// It applies to that command alone, not its subcommands.
 const skipConfig = "p3bot.skip-config"
+
+// textOnly marks a command whose output is text an agent reads directly, so
+// --json is a usage error rather than an envelope wrapping prose.
+const textOnly = "p3bot.text-only"
 
 // access is the annotation every command that resolves configuration sets
 // to readOnly or mutating. It decides how the start-of-command path check
@@ -174,16 +182,25 @@ func (a *app) newRoot() *cobra.Command {
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd(), a.newDoctorCmd(), a.newEnvCmd(), a.newGetCmd(), a.newInstallCmd(), a.newListCmd(), a.newUninstallCmd(), a.newUpdateCmd())
+	root.AddCommand(a.newCompletionCmd(), a.newDoctorCmd(), a.newEnvCmd(), a.newGetCmd(), a.newInstallCmd(), a.newListCmd(), a.newQuickstartCmd(), a.newSkillCmd(), a.newUninstallCmd(), a.newUpdateCmd())
 	return root
 }
 
 // setup detects the modes and resolves configuration before any command
-// runs. An invalid --color fails every command; a malformed P3BOT_DEBUG or
-// P3BOT_NO_INPUT fails only those that resolve configuration.
+// runs. An invalid --color fails every command, then --json fails a
+// text-only one; a malformed P3BOT_DEBUG or P3BOT_NO_INPUT fails only those
+// that resolve configuration.
 func (a *app) setup(cmd *cobra.Command, args []string) error {
 	err := a.configure(a.flags)
-	if err != nil && (needsConfig(cmd) || fault.Payload(err).Code == fault.CodeInvalidColor.String()) {
+	if err != nil && fault.Payload(err).Code == fault.CodeInvalidColor.String() {
+		return err
+	}
+	// A usage error outranks a malformed variable, as it does for a parse failure.
+	if _, ok := cmd.Annotations[textOnly]; ok && a.modes.JSON() {
+		return fault.CodeInvalidArgument.New(cmd.CommandPath()+" prints text and has no JSON output",
+			cmd.CommandPath()+" without --json")
+	}
+	if err != nil && needsConfig(cmd) {
 		return err
 	}
 	a.log.Debug("run", "command", cmd.CommandPath(), "version", a.sys.version.Version, "revision", a.sys.version.Revision, "goos", a.sys.goos)
@@ -258,12 +275,8 @@ func needsConfig(cmd *cobra.Command) bool {
 	case "help", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return false
 	}
-	for c := cmd; c != nil; c = c.Parent() {
-		if _, ok := c.Annotations[skipConfig]; ok {
-			return false
-		}
-	}
-	return true
+	_, skip := cmd.Annotations[skipConfig]
+	return !skip
 }
 
 // usageError is a parser-level failure: unknown command or flag, bad flag

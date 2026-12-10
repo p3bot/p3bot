@@ -30,9 +30,12 @@ type system struct {
 	stdoutTTY bool
 	stderrTTY bool
 	homeDir   func() (string, error)
-	goos      string
-	goarch    string
-	version   version.Info
+	// workingDir is the working directory, where project-local skills
+	// roots lie.
+	workingDir func() (string, error)
+	goos       string
+	goarch     string
+	version    version.Info
 	// environ is the whole environment, which go runs with.
 	environ func() []string
 	// executable is the running binary's path.
@@ -52,6 +55,7 @@ func osSystem() system {
 		stdoutTTY:  m.StdoutTerminal,
 		stderrTTY:  m.StderrTerminal,
 		homeDir:    d.HomeDir,
+		workingDir: os.Getwd,
 		goos:       d.GOOS,
 		goarch:     runtime.GOARCH,
 		version:    version.Resolve(""),

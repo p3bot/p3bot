@@ -296,3 +296,41 @@ func TestListCancelled(t *testing.T) {
 		t.Errorf("entry = %+v, want unknown", e)
 	}
 }
+
+// With no Latest, nothing is looked up: intact binaries are Intact and
+// every other state stands, an unreadable file staying Unknown.
+func TestListWithoutLookup(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.record("tk", "v0.3.0", "tk")
+	f.record("kagi", "v1.0.0", "kagi")
+	f.place("kagi", "changed")
+	webctl := f.record("webctl", "v0.2.1", "webctl")
+	if err := os.Remove(webctl); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(webctl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	l := inventory.Lister{Store: f.store}
+	entries := l.List(context.Background())
+	want := map[string]inventory.State{
+		"tk": inventory.Intact, "kagi": inventory.Modified, "webctl": inventory.Unknown, "tkv": inventory.NotInstalled,
+	}
+	for name, st := range want {
+		if e := entry(t, entries, name); e.State != st {
+			t.Errorf("%s = %s, want %s", name, e.State, st)
+		}
+	}
+	if e := entry(t, entries, "tk"); e.Latest != "" || e.LatestErr != nil || e.Installed != "v0.3.0" {
+		t.Errorf("tk = %+v, want v0.3.0 with no latest", e)
+	}
+	tk, _ := index.Lookup("tk")
+	if e := l.Entry(context.Background(), tk); e.State != inventory.Intact {
+		t.Errorf("Entry(tk) = %s, want intact", e.State)
+	}
+	if ws := inventory.Warnings(entries); len(ws) != 1 || !strings.Contains(ws[0].Message, "webctl") {
+		t.Errorf("warnings = %+v, want only webctl's unreadable file", ws)
+	}
+}

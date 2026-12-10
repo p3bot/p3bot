@@ -86,13 +86,14 @@ func (a *app) depsEnv() deps.Env {
 	return deps.Env{PATH: a.sys.getenv("PATH"), Home: home, HomeErr: homeErr, GOOS: a.sys.goos, Owned: a.store().Owns}
 }
 
-// agentEnv is what agent detection reads: PATH, searched as a shell does,
-// and the home directory.
+// agentEnv is what agent detection and skills roots read: PATH, searched
+// as a shell does, and the home and working directories.
 func (a *app) agentEnv() catalog.Env {
 	pathList := a.sys.getenv("PATH")
 	home, homeErr := a.sys.homeDir()
+	wd, wdErr := a.sys.workingDir()
 	return catalog.Env{
-		Home: home, HomeErr: homeErr, GOOS: a.sys.goos,
+		Home: home, HomeErr: homeErr, WorkingDir: wd, WorkingDirErr: wdErr, GOOS: a.sys.goos,
 		LookPath: func(name string) (string, error) {
 			if p, ok := pathcheck.Find(name, pathList); ok {
 				return p, nil

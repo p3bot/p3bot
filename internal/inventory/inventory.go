@@ -52,6 +52,10 @@ const (
 	// Pending has a record whose change has not finished. The file may
 	// match either the old or the new hash, so no hash decides it.
 	Pending State = "pending"
+	// Intact is recorded, and the file matches the record. A latest-version
+	// lookup settles it as Current, Outdated, or Unknown, so only a Lister
+	// with no Latest reports it.
+	Intact State = "intact"
 )
 
 // Entry is one binary's state.
@@ -81,7 +85,8 @@ type Entry struct {
 type Lister struct {
 	Store record.Store
 	// Latest returns a module's latest version, from a cache or a lookup.
-	// Lister bounds each call with LookupTimeout.
+	// Lister bounds each call with LookupTimeout. Nil looks nothing up and
+	// leaves intact binaries Intact.
 	Latest func(ctx context.Context, module string) (string, error)
 }
 
@@ -94,14 +99,14 @@ func (l Lister) List(ctx context.Context) []Entry {
 	var modules []string
 	for i, t := range tools {
 		entries[i] = inspect(l.Store, t)
-		if entries[i].State == "" && !slices.Contains(modules, t.Module) {
+		if entries[i].State == Intact && !slices.Contains(modules, t.Module) {
 			modules = append(modules, t.Module)
 		}
 	}
 	latest := l.lookup(ctx, modules)
 	for i := range entries {
-		if entries[i].State == "" {
-			entries[i].settle(latest[entries[i].Tool.Module])
+		if lk, ok := latest[entries[i].Tool.Module]; ok && entries[i].State == Intact {
+			entries[i].settle(lk)
 		}
 	}
 	return entries
@@ -110,8 +115,11 @@ func (l Lister) List(ctx context.Context) []Entry {
 // Entry returns t's entry.
 func (l Lister) Entry(ctx context.Context, t index.Tool) Entry {
 	e := inspect(l.Store, t)
-	if e.State == "" {
-		e.settle(l.lookup(ctx, []string{t.Module})[t.Module])
+	if e.State != Intact {
+		return e
+	}
+	if lk, ok := l.lookup(ctx, []string{t.Module})[t.Module]; ok {
+		e.settle(lk)
 	}
 	return e
 }
@@ -123,6 +131,9 @@ type lookup struct {
 
 func (l Lister) lookup(ctx context.Context, modules []string) map[string]lookup {
 	out := make(map[string]lookup, len(modules))
+	if l.Latest == nil {
+		return out
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, m := range modules {
@@ -139,8 +150,7 @@ func (l Lister) lookup(ctx context.Context, modules []string) map[string]lookup 
 	return out
 }
 
-// inspect reads t's record and file. An intact recorded binary is left
-// with no State until the latest version settles it.
+// inspect reads t's record and file.
 func inspect(store record.Store, t index.Tool) Entry {
 	st, err := store.Inspect(t)
 	e := Entry{Tool: t, Record: st.Record, Path: st.Path}
@@ -163,10 +173,13 @@ func inspect(store record.Store, t index.Tool) Entry {
 		e.State = Missing
 	case st.State == record.StateModified:
 		e.State = Modified
+	default:
+		e.State = Intact
 	}
 	return e
 }
 
+// settle replaces Intact with the state l decides.
 func (e *Entry) settle(l lookup) {
 	switch {
 	case l.err != nil:

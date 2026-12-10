@@ -18,10 +18,13 @@ Commands that exist:
 | `p3bot get <tool>` | Alias `view`. One tool in depth: record fields, latest, path and what `PATH` runs, siblings, dependencies with their state, skill and service declarations, and the live answers from `internal/probe` for a recorded tool. A tool with no record reads the latest manifest. What cannot be told is null in JSON and `unknown` in text, with a warning, exit 0. An unknown tool is `NOT_FOUND` |
 | `p3bot doctor` | Read-only checks from `internal/doctor`: go, bin-dir, shadowing, drift, outside-bin-dir, pending, records, staging, dependencies, homebrew, skills, services, proxy. Each problem has a code, problem, evidence, and fix; each check that could not run carries its coded error. Any problem is `PROBLEMS_FOUND` (exit 1); with none, the could-not-checks roll up through `report.Rollup`, so an unreachable proxy alone exits 75. Runs a recorded binary only after its hash matches, never a name on `PATH`, and never `brew`. A Homebrew copy is one with a `Cellar` component after resolving symlinks |
 | `p3bot env` | Directories, version cache TTL, `PATH` order, the `go` on `PATH` and `go env` values, and agents whose binaries are on `PATH` with their global skills roots. Facts only; Go or skills roots it cannot read are null with a warning, exit 0 |
+| `p3bot quickstart` | Onboarding prompt on stdout (`internal/quickstart`): agents on `PATH`, intact recorded binaries, missing dependencies of those, binaries needing attention (missing, modified, pending, invalid, unreadable) with `p3bot doctor` and no command that runs them, unrecorded tools with `p3bot get` and `p3bot install`, and each intact binary's skill install when its recorded manifest declares one (`probe.Command`). Judges from record and hash only: no network, no `go`, no tool. An unreadable home warns `HOME_UNKNOWN`, exit 0. `--json` data is `{"prompt"}` |
+| `p3bot skill` | Alias `skills`. Prints the embedded `internal/cli/SKILL.md`, ignoring configuration |
+| `p3bot skill install\|list\|uninstall [agents...] [--local]` | Thin calls into `x/skill`: install prints each written path, list prints `<path>\t<agents>` (nothing installed is a stderr hint, exit 0), uninstall prints `<outcome>\t<dir>[\t<reason>]`. Install and uninstall are mutating, list read-only. `TestSkillCatalogueMatchesTree` keeps the skill's Commands block in step with the Cobra tree |
 
-The accepted design is `p3bot-x6fh` in the tk board (`tk design get p3bot-x6fh`). Skill and quickstart land in later tickets, and each adds its command to the table above.
+The accepted design is `p3bot-x6fh` in the tk board (`tk design get p3bot-x6fh`).
 
-Every command that resolves configuration runs the start-of-command path check for p3bot itself and declares in its `p3bot.access` annotation whether it is `read-only` or `mutating`; `TestCommandsDeclareAccess` fails on one that does not. A read-only command warns when a p3bot other than the recorded one runs, the record is invalid, or it holds only an unfinished first install; a mutating command refuses, except that installing p3bot settles an unfinished first install. `completion`, help, and `--version` skip the check.
+Every command that resolves configuration runs the start-of-command path check for p3bot itself and declares in its `p3bot.access` annotation whether it is `read-only` or `mutating`; `TestCommandsDeclareAccess` fails on one that does not. A read-only command warns when a p3bot other than the recorded one runs, the record is invalid, or it holds only an unfinished first install; a mutating command refuses, except that installing p3bot settles an unfinished first install. `completion`, `p3bot skill` with no subcommand, help, and `--version` skip the check and configuration; the `skip-config` annotation covers its own command only. The skill and completion commands are `text-only`: `--json` on one is `INVALID_ARGUMENT`.
 
 Settled decisions:
 
@@ -32,7 +35,7 @@ Output is read by AI agents as well as people. Keep it plain, stable, and parsea
 
 ## Managed tools
 
-The embedded index in `internal/index` names each managed binary and its module. Package paths are not fixed here; they come from each version's manifest. Change this table in the same edit as the index. `TestAgentsTableMatchesIndex` fails when they differ.
+The embedded index in `internal/index` names each managed binary and its module. Package paths are not fixed here; they come from each version's manifest. Change this table, and the tool names in the description of `internal/cli/SKILL.md`, in the same edit as the index. `TestAgentsTableMatchesIndex` and `TestSkillDescriptionNamesTools` fail when they differ.
 
 | Tool | Module |
 | --- | --- |
@@ -65,7 +68,7 @@ Layout:
 | Path | Holds |
 | --- | --- |
 | `cmd/p3bot/main.go` | Entry point, the three-line `main` from the x README: `interrupt.Run(cli.Execute)`, then `output.New(os.Stdout, os.Stderr, mode.Modes{}).Err`, then `os.Exit(fault.ExitCode(err))` |
-| `internal/cli` | Cobra tree, global flags, mode detection, and the error boundary. One app, tree, and `output.Output` per run, no package-level flag state |
+| `internal/cli` | Cobra tree, global flags, mode detection, and the error boundary. One app, tree, and `output.Output` per run, no package-level flag state. Embeds p3bot's agent skill, `SKILL.md`, which must change with the commands it lists |
 | `internal/codes` | p3bot's domain error codes, each declared once with its exit code. Imports only clikit |
 | `internal/config` | Bin dir and `config.cue` loading; tiers come from `clikit/xdg` |
 | `internal/index` | Embedded index of managed binaries and modules |
@@ -82,9 +85,10 @@ Layout:
 | `internal/update` | The update command's logic: the version decision, module-wide moves with the hash, declaration, and service guards, restoring missing binaries, and the self-update hand-off and its payload format |
 | `internal/uninstall` | The uninstall command's logic: the per-binary state table, the skill, service, and p3bot guards, and removal under the state lock |
 | `internal/probe` | Asks a recorded binary, after checking its hash, whether its skill is installed (`skill list`), what skill it installs (`skill`), and whether its background process runs (the manifest's probe); answers yes, no, cannot tell, missing, or modified. Renders the recorded command named in a fix (`Command`). Shared by uninstall, update, get, and doctor |
-| `internal/inventory` | What p3bot knows without changing anything: each binary's list state from its record, file hash, and latest version (`Lister`), and one tool in depth for `get` (`Describer`) |
+| `internal/inventory` | What p3bot knows without changing anything: each binary's list state from its record, file hash, and latest version (`Lister`; with no `Latest`, an intact binary stays `intact`), and one tool in depth for `get` (`Describer`) |
 | `internal/doctor` | Doctor's checks and the run's exit decision (`Report.Err`), the local checks alone for bare `p3bot` (`Summary`), and the finding model: problem, evidence, fix, or could-not-check |
 | `internal/envinfo` | The environment's facts for `env`: directories, `PATH`, `go env` values, and detected agents |
+| `internal/quickstart` | The onboarding prompt for `quickstart`, from records, files, `PATH`, and agent detection only |
 | `internal/busy` | Retries starting a just-written binary the kernel refuses with ETXTBSY. Shared by probe and the self-update exec |
 | `internal/report` | Per-tool outcomes for commands that act on several tools, rolled up into the run's error by `Rollup`, `fault.Rollup` with p3bot's one rule (a shared exit-78 code, and SHADOWED over path check results), which doctor shares |
 | `internal/pathcheck` | What `PATH` runs for a tool, compared with the recorded file |

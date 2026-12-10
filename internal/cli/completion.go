@@ -22,9 +22,9 @@ static, so generating it reads no configuration and no network.`,
   p3bot completion fish > ~/.config/fish/completions/p3bot.fish`,
 		ValidArgs:   completionShells,
 		Args:        cobra.ArbitraryArgs,
-		Annotations: map[string]string{skipConfig: ""},
+		Annotations: map[string]string{skipConfig: "", textOnly: ""},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			shell, err := completionShell(args, a.modes.JSON())
+			shell, err := completionShell(args)
 			if err != nil {
 				return err
 			}
@@ -42,12 +42,10 @@ static, so generating it reads no configuration and no network.`,
 }
 
 // completionShell validates the arguments so each mistake carries the
-// accepted shells. A script is not data, so --json has nothing to wrap.
-func completionShell(args []string, jsonMode bool) (string, error) {
+// accepted shells.
+func completionShell(args []string) (string, error) {
 	fix := "p3bot completion bash"
 	switch {
-	case jsonMode:
-		return "", fault.CodeInvalidArgument.New("completion prints a shell script and has no JSON output", fix)
 	case len(args) == 0:
 		return "", fault.CodeInputRequired.New("shell required: "+strings.Join(completionShells, ", "), fix).
 			WithValidValues(completionShells...)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -816,6 +817,34 @@ func TestSweepKilledRun(t *testing.T) {
 	if left := f.staging(); len(left) > 0 {
 		t.Errorf("a dead run's staging was left: %v", left)
 	}
+}
+
+// LeftoverStaging names what Sweep would remove, and removes nothing:
+// staging a pending record names or a live run holds is not left over.
+func TestLeftoverStaging(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.helper("apply", f.change("v0.4.0"), "pending:tkv")
+	named := f.staging()
+	live, err := newStaging(f.store.BinDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead, err := newStaging(f.store.BinDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dead.lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LeftoverStaging(context.Background(), f.store)
+	if err != nil || !slices.Equal(got, []string{dead.dir}) {
+		t.Errorf("LeftoverStaging = %v, %v; want [%s]", got, err, dead.dir)
+	}
+	if left := f.staging(); len(left) != len(named)+2 {
+		t.Errorf("staging after LeftoverStaging = %v, want all %d kept", left, len(named)+2)
+	}
+	live.remove(f.engine().logger())
 }
 
 func TestSweepRecordedDirectories(t *testing.T) {

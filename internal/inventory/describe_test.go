@@ -386,7 +386,7 @@ func TestDescribeHomeUnknown(t *testing.T) {
 	if b := d.Dependencies[0]; b.Name != "browser" || b.Found || !b.Unknown {
 		t.Errorf("browser = %+v, want unknown", b)
 	}
-	if len(d.Warnings) != 1 || d.Warnings[0].Code != codes.HomeUnknown || d.Warnings[0].Fix == "" {
+	if len(d.Warnings) != 1 || d.Warnings[0].Code != codes.HomeUnknown.String() || d.Warnings[0].Fix == "" {
 		t.Errorf("warnings = %+v, want one HOME_UNKNOWN", d.Warnings)
 	}
 }

@@ -86,6 +86,8 @@ type Result struct {
 	// Version is the running process's version when a service check answers
 	// Yes, empty when the probe did not say.
 	Version string
+	// Text is the SKILL.md the binary prints when SkillText answers Yes.
+	Text string
 	// Err says why the answer is Unknown, and is nil otherwise.
 	Err error
 }
@@ -125,6 +127,25 @@ func (rn Runner) Skill(ctx context.Context, r record.Record) Result {
 		res.Copies = append(res.Copies, path)
 	}
 	res.Answer = Yes
+	return res
+}
+
+// SkillText runs "<binary> skill" for r's finished install, which prints
+// the SKILL.md that binary installs. Yes carries it in Text, ending in a
+// newline as an installed copy does; empty output is Unknown.
+func (rn Runner) SkillText(ctx context.Context, r record.Record) Result {
+	res, out := rn.run(ctx, r, []string{r.Tool, "skill"})
+	switch {
+	case res.Answer != No:
+		return res
+	case strings.TrimSpace(string(out)) == "":
+		res.Answer, res.Err = Unknown, fmt.Errorf("%s printed nothing", res.Command)
+		return res
+	}
+	res.Answer, res.Text = Yes, string(out)
+	if !strings.HasSuffix(res.Text, "\n") {
+		res.Text += "\n"
+	}
 	return res
 }
 

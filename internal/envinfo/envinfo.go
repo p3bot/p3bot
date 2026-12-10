@@ -78,7 +78,7 @@ func (r Reader) Read(ctx context.Context) Facts {
 		f.PATH = []string{}
 	}
 	f.Go, f.Warnings = r.goFacts(ctx)
-	agents, w := r.agents()
+	agents, w := Agents(r.Agents)
 	f.Agents = agents
 	f.Warnings = append(f.Warnings, w...)
 	return f
@@ -99,8 +99,10 @@ func (r Reader) goFacts(ctx context.Context) (*Go, []fault.WarningPayload) {
 	return g, nil
 }
 
-func (r Reader) agents() ([]Agent, []fault.WarningPayload) {
-	env := r.Agents
+// Agents returns the agents whose binaries env finds, in catalog order,
+// with a warning when their skills roots cannot be told. It reads only PATH
+// and the home directory.
+func Agents(env catalog.Env) ([]Agent, []fault.WarningPayload) {
 	homeKnown := filepath.IsAbs(env.Home)
 	out := []Agent{}
 	unknownRoot := false
@@ -123,7 +125,7 @@ func (r Reader) agents() ([]Agent, []fault.WarningPayload) {
 		cause = errors.New("no home directory is set")
 	}
 	return out, []fault.WarningPayload{{
-		Code:    codes.HomeUnknown,
+		Code:    codes.HomeUnknown.String(),
 		Message: "the agents' skills roots are unknown, because the home directory cannot be read: " + cause.Error(),
 		Fix:     "set HOME to your home directory and rerun",
 	}}

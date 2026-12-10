@@ -114,8 +114,8 @@ func (dsc Describer) Describe(ctx context.Context, name string) (Detail, error) 
 	}
 
 	d.Dependencies = deps.Check(*d.Manifest, dsc.Deps)
-	if w := deps.HomeUnknown(d.Dependencies, dsc.Deps); w != nil {
-		d.Warnings = append(d.Warnings, *w)
+	if err := deps.HomeUnknown(d.Dependencies, dsc.Deps); err != nil {
+		d.Warnings = append(d.Warnings, fault.Payload(err).Warning())
 	}
 	bin, declared := d.Manifest.Binaries[t.Name]
 	if !declared {

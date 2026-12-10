@@ -8,11 +8,9 @@ import (
 
 	"github.com/p3bot/x/clikit/duration"
 	"github.com/p3bot/x/clikit/output"
-	"github.com/p3bot/x/skill/catalog"
 	"github.com/spf13/cobra"
 
 	"github.com/p3bot/p3bot/internal/envinfo"
-	"github.com/p3bot/p3bot/internal/pathcheck"
 )
 
 func (a *app) newEnvCmd() *cobra.Command {
@@ -41,22 +39,12 @@ nothing.`,
 
 func (a *app) runEnv(ctx context.Context) error {
 	pathList := a.sys.getenv("PATH")
-	home, homeErr := a.sys.homeDir()
-	agents := catalog.Env{
-		Home: home, HomeErr: homeErr, GOOS: a.sys.goos,
-		LookPath: func(name string) (string, error) {
-			if p, ok := pathcheck.Find(name, pathList); ok {
-				return p, nil
-			}
-			return "", os.ErrNotExist
-		},
-	}
 	r := envinfo.Reader{
 		Config:   a.cfg,
 		Platform: a.sys.goos + "/" + a.sys.goarch,
 		PATH:     pathList,
 		GoEnv:    a.engine().Runner.GoEnv,
-		Agents:   agents,
+		Agents:   a.agentEnv(),
 	}
 	f := r.Read(ctx)
 	return a.data(newEnvResult(f), f.Warnings...)

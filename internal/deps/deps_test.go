@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/p3bot/x/clikit/fault"
+
 	"github.com/p3bot/p3bot/internal/codes"
 	"github.com/p3bot/p3bot/internal/deps"
 	"github.com/p3bot/p3bot/internal/manifest"
@@ -182,8 +184,8 @@ func TestCheckHomeUnknown(t *testing.T) {
 	if w := deps.Missing(m, []string{"snag"}, env); len(w) != 0 {
 		t.Errorf("Missing = %+v, want no warning for an unchecked dependency", w)
 	}
-	w := deps.HomeUnknown(got, env)
-	if w == nil || w.Code != codes.HomeUnknown || w.Fix == "" || !strings.Contains(w.Message, "browser") || !strings.Contains(w.Message, "$HOME is not defined") {
+	w := fault.Payload(deps.HomeUnknown(got, env))
+	if w == nil || w.Code != codes.HomeUnknown.String() || w.Fix == "" || !strings.Contains(w.Message, "browser") || !strings.Contains(w.Message, "$HOME is not defined") {
 		t.Errorf("HomeUnknown = %+v", w)
 	}
 

@@ -92,8 +92,13 @@ func (r Report) Err(retry func(tools []string) string, deferred error) error {
 	if len(failures) == 0 {
 		return deferred
 	}
-	rollup := fault.Rollup{Summary: "tools failed", Retry: retry, Rules: []fault.RollupRule{configRule}}
-	return rollup.Err(len(r.Tools), failures)
+	return Rollup("tools failed", retry).Err(len(r.Tools), failures)
+}
+
+// Rollup is fault.Rollup with p3bot's one rule, for any command that rolls
+// several failures into one error. summary and retry are as in fault.Rollup.
+func Rollup(summary string, retry func(items []string) string) fault.Rollup {
+	return fault.Rollup{Summary: summary, Retry: retry, Rules: []fault.RollupRule{configRule}}
 }
 
 // configRule keeps a code every failure shares when it exits 78, since one

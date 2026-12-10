@@ -220,3 +220,34 @@ func TestTextFileBusy(t *testing.T) {
 		t.Errorf("held: %+v", res)
 	}
 }
+
+func TestSkillText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		body   string
+		answer probe.Answer
+		text   string
+	}{
+		{"printed", `[ "$1" = skill ] && printf -- '---\nname: tk\n---\nUse tk.\n'`, probe.Yes, "---\nname: tk\n---\nUse tk.\n"},
+		{"no final newline", `printf 'Use tk.'`, probe.Yes, "Use tk.\n"},
+		{"nothing", `exit 0`, probe.Unknown, ""},
+		{"failed", `echo 'Error: unknown command "skill"' >&2; exit 1`, probe.Unknown, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := fakeTool(t, "tk", tt.body)
+			res := probe.Runner{}.SkillText(context.Background(), r)
+			if res.Answer != tt.answer || res.Text != tt.text {
+				t.Fatalf("SkillText = %v %q (%v), want %v %q", res.Answer, res.Text, res.Err, tt.answer, tt.text)
+			}
+			if (res.Answer == probe.Unknown) != (res.Err != nil) {
+				t.Errorf("answer %v with error %v", res.Answer, res.Err)
+			}
+			if got := ran(t, r); !reflect.DeepEqual(got, []string{"skill"}) {
+				t.Errorf("ran %q, want [skill]", got)
+			}
+		})
+	}
+}

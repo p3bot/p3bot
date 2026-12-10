@@ -87,15 +87,20 @@ func (s Status) Fix(goos string) string {
 func Missing(m manifest.Manifest, tools []string, env Env) []fault.WarningPayload {
 	var out []fault.WarningPayload
 	for _, s := range Check(m, env) {
-		switch {
-		case s.Found, s.Unknown:
-		case s.Dependency.IsTool():
-			out = append(out, toolWarning(s, tools))
-		default:
-			out = append(out, programWarning(s, tools, env.GOOS))
+		if !s.Found && !s.Unknown {
+			out = append(out, s.Warning(tools, env.GOOS))
 		}
 	}
 	return out
+}
+
+// Warning is the warning for s when it is missing, naming tools as the
+// binaries that need it.
+func (s Status) Warning(tools []string, goos string) fault.WarningPayload {
+	if s.Dependency.IsTool() {
+		return toolWarning(s, tools)
+	}
+	return programWarning(s, tools, goos)
 }
 
 // find returns where d was found. Not found, unknown reports that a ~/ path
@@ -121,9 +126,10 @@ func (env Env) find(d manifest.Dependency) (path string, found, unknown bool) {
 	return "", false, unknown
 }
 
-// HomeUnknown is the warning for statuses left Unknown because the home
-// directory is unknown, naming each such dependency. It is nil when none is.
-func HomeUnknown(statuses []Status, env Env) *fault.WarningPayload {
+// HomeUnknown is the HOME_UNKNOWN error for statuses left Unknown because
+// the home directory is unknown, naming each such dependency. It is nil when
+// none is.
+func HomeUnknown(statuses []Status, env Env) error {
 	var names []string
 	for _, s := range statuses {
 		if s.Unknown {
@@ -137,13 +143,11 @@ func HomeUnknown(statuses []Status, env Env) *fault.WarningPayload {
 	if env.HomeErr != nil {
 		cause = env.HomeErr.Error()
 	}
-	return &fault.WarningPayload{
-		Code: codes.HomeUnknown,
-		Message: fmt.Sprintf("cannot tell whether %s %s present, because the home directory cannot be read: %s",
+	return codes.HomeUnknown.New(
+		fmt.Sprintf("cannot tell whether %s %s present, because the home directory cannot be read: %s",
 			strings.Join(names, ", "), isAre(names), cause),
-		Fix:     "set HOME to your home directory and rerun",
-		Details: fault.Details{{"dependencies", strings.Join(names, ",")}},
-	}
+		"set HOME to your home directory and rerun").
+		WithDetails([2]string{"dependencies", strings.Join(names, ",")})
 }
 
 func isAre(names []string) string {
@@ -161,7 +165,7 @@ func programWarning(s Status, tools []string, goos string) fault.WarningPayload 
 		Code:    codes.DependencyMissing,
 		Message: fmt.Sprintf("%s %s %s (%s); none of %s was found", strings.Join(tools, ", "), needs(tools), s.Name, d.Description, strings.Join(looked, ", ")),
 		Fix:     s.Fix(goos),
-		Details: fault.Details{{"dependency", s.Name}},
+		Details: fault.Details{{"dependency", s.Name}, {"looked_for", strings.Join(looked, ", ")}},
 	}
 }
 
@@ -171,7 +175,7 @@ func toolWarning(s Status, tools []string) fault.WarningPayload {
 		Code:    codes.DependencyMissing,
 		Message: fmt.Sprintf("%s %s %s (%s), which p3bot has not installed", strings.Join(tools, ", "), needs(tools), d.Tool, d.Description),
 		Fix:     s.Fix(""),
-		Details: fault.Details{{"dependency", s.Name}},
+		Details: fault.Details{{"dependency", s.Name}, {"tool", d.Tool}},
 	}
 }
 

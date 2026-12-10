@@ -8,7 +8,6 @@ import (
 	"github.com/p3bot/x/clikit/output"
 	"github.com/spf13/cobra"
 
-	"github.com/p3bot/p3bot/internal/deps"
 	"github.com/p3bot/p3bot/internal/inventory"
 	"github.com/p3bot/p3bot/internal/probe"
 	"github.com/p3bot/p3bot/internal/record"
@@ -56,16 +55,14 @@ func oneToolName(cmd *cobra.Command, args []string, toComplete string) ([]cobra.
 }
 
 func (a *app) runGet(ctx context.Context, name string) error {
-	home, homeErr := a.sys.homeDir()
 	engine := a.engine()
-	store := a.store()
 	dsc := inventory.Describer{
 		Lister: a.lister(),
 		Probe:  probe.Runner{Env: a.sys.environ(), Log: a.log},
 		Resolve: func(ctx context.Context, module, version string) (resolve.Module, error) {
 			return resolve.Load(ctx, engine.Runner, module, version)
 		},
-		Deps: deps.Env{PATH: a.sys.getenv("PATH"), Home: home, HomeErr: homeErr, GOOS: a.sys.goos, Owned: store.Owns},
+		Deps: a.depsEnv(),
 	}
 	d, err := dsc.Describe(ctx, name)
 	if err != nil {

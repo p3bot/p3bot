@@ -31,6 +31,7 @@ var (
 	SkillCheckFailed    = declare("SKILL_CHECK_FAILED", fault.ExitFailure)
 	ServiceCheckFailed  = declare("SERVICE_CHECK_FAILED", fault.ExitFailure)
 	ProblemsFound       = declare("PROBLEMS_FOUND", fault.ExitFailure)
+	HomeUnknown         = declare("HOME_UNKNOWN", fault.ExitConfig)
 )
 
 // Warning codes. A warning never changes the exit code of its run.
@@ -54,7 +55,25 @@ const (
 	// ChangePending is a record whose change has not finished. Another
 	// p3bot run may still be making it.
 	ChangePending = "CHANGE_PENDING"
-	// HomeUnknown is a home directory that cannot be read, so facts that
-	// depend on it are unknown.
-	HomeUnknown = "HOME_UNKNOWN"
+)
+
+// Doctor finding codes. Each names a problem p3bot doctor reports; a
+// finding carries one of these or the code of the error it reports.
+const (
+	// FileMissing is a recorded binary whose file is gone.
+	FileMissing = "FILE_MISSING"
+	// FileModified is a recorded binary whose file differs from the record.
+	FileModified = "FILE_MODIFIED"
+	// OutsideBinDir is a record whose path is not in the current bin dir.
+	OutsideBinDir = "OUTSIDE_BIN_DIR"
+	// StagingLeft is a staging directory no live p3bot run holds.
+	StagingLeft = "STAGING_LEFT"
+	// HomebrewCopy is a copy of a managed binary that Homebrew installed.
+	HomebrewCopy = "HOMEBREW_COPY"
+	// SkillStale is an installed agent skill copy that differs from what
+	// the installed binary prints.
+	SkillStale = "SKILL_STALE"
+	// ProcessMismatch is a background process running another version than
+	// the installed binary.
+	ProcessMismatch = "PROCESS_MISMATCH"
 )

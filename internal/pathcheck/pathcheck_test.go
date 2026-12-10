@@ -122,3 +122,15 @@ func TestFindSkipsNonExecutable(t *testing.T) {
 		t.Errorf("Find() = %s for a file without the executable bit", p)
 	}
 }
+
+// A bin dir not created yet is on PATH when PATH names it.
+func TestOnPathMissingDir(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "bin")
+	if !pathcheck.OnPath(dir, "/usr/bin:"+dir+"/") {
+		t.Errorf("%s not on PATH", dir)
+	}
+	if pathcheck.OnPath(dir, "/usr/bin") {
+		t.Errorf("%s on a PATH without it", dir)
+	}
+}

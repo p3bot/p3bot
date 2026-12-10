@@ -189,7 +189,7 @@ func Warnings(entries []Entry) []fault.WarningPayload {
 		case e.State == Invalid:
 			out = append(out, warning(e.Err, ""))
 		case e.State == Pending:
-			out = append(out, pendingWarning(e))
+			out = append(out, PendingWarning(e))
 		case e.Err != nil:
 			out = append(out, warning(e.Err, "cannot tell the state of "+e.Tool.Name+": "))
 		case e.LatestErr != nil && !slices.Contains(looked, e.Tool.Module):
@@ -212,7 +212,9 @@ func recordedOf(entries []Entry, module string) []string {
 	return out
 }
 
-func pendingWarning(e Entry) fault.WarningPayload {
+// PendingWarning explains e's change in flight and how to settle it. e
+// needs its Tool, Path, Installed, and Pending.
+func PendingWarning(e Entry) fault.WarningPayload {
 	// p3bot with no finished install is the same condition the
 	// start-of-command check reports. One payload lets that command warn once.
 	if e.Tool.Module == record.SelfModule && e.Installed == "" {

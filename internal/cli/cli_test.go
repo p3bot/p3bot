@@ -195,15 +195,9 @@ func TestVersion(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"--help"}, {"help"}} {
+	for _, args := range [][]string{{"--help"}, {"help"}} {
 		r := runCLI(t, args...)
-		// Bare p3bot resolves configuration, so it runs the path check for
-		// p3bot itself; help does not.
-		wantStderr := ""
-		if len(args) == 0 {
-			wantStderr = selfHint
-		}
-		if r.err != nil || !strings.Contains(r.stdout, "Usage:") || r.stderr != wantStderr {
+		if r.err != nil || !strings.Contains(r.stdout, "Usage:") || r.stderr != "" {
 			t.Errorf("%v: stdout %q stderr %q err %v", args, r.stdout, r.stderr, r.err)
 		}
 		r = runCLI(t, append(args, "--json")...)

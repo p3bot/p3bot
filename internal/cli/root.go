@@ -19,6 +19,10 @@ import (
 const rootLong = `p3bot manages the p3bot command-line tools and reports problems with their
 installation, for people and AI agents. It never prompts.
 
+Run with no command, p3bot prints an offline summary: its version, how many
+tools are installed, the problems p3bot doctor's local checks find, and the
+AI agents on PATH. It never touches the network.
+
 Results go to stdout; warnings, hints, progress, and debug output go to
 stderr. With --json, stdout carries one envelope:
   {"status":"ok","data":...,"warnings":[
@@ -141,7 +145,7 @@ func (a *app) newRoot() *cobra.Command {
 		Annotations:       map[string]string{access: readOnly},
 		PersistentPreRunE: a.setup,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
+			return a.runSummary(cmd.Context())
 		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
@@ -170,7 +174,7 @@ func (a *app) newRoot() *cobra.Command {
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd(), a.newEnvCmd(), a.newGetCmd(), a.newInstallCmd(), a.newListCmd(), a.newUninstallCmd(), a.newUpdateCmd())
+	root.AddCommand(a.newCompletionCmd(), a.newDoctorCmd(), a.newEnvCmd(), a.newGetCmd(), a.newInstallCmd(), a.newListCmd(), a.newUninstallCmd(), a.newUpdateCmd())
 	return root
 }
 

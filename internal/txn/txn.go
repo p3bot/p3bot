@@ -417,6 +417,13 @@ type inFlight struct {
 
 func (f inFlight) atNew() bool { return f.sum == f.rec.Pending.SHA256 }
 
+// Unrecognised reports whether the file at a pending record's path, with
+// hash sum, is neither the binary p replaces nor the one it installs. Settle
+// refuses to act while it is there; with no file there it carries on.
+func Unrecognised(p record.Pending, sum string, exists bool) bool {
+	return exists && sum != p.PreviousSHA256 && sum != p.SHA256
+}
+
 // settleLocked settles what it can under the held lock, and returns the
 // change to rebuild when files are at mixed states with staging lost.
 func (e Engine) settleLocked(module string) (*Change, error) {
@@ -437,7 +444,7 @@ func (e Engine) settleLocked(module string) (*Change, error) {
 		if f.sum, exists, err = record.HashFile(r.Path); err != nil {
 			return nil, err
 		}
-		if exists && f.sum != r.Pending.PreviousSHA256 && f.sum != r.Pending.SHA256 {
+		if Unrecognised(*r.Pending, f.sum, exists) {
 			return nil, fault.CodeConflict.New(
 				fmt.Sprintf("%s matches neither the previous nor the new binary of the unfinished change to %s, so p3bot cannot tell what it is", r.Path, module),
 				"p3bot doctor").WithDetails([2]string{"tool", tool.Name}, [2]string{"path", r.Path})
@@ -551,10 +558,52 @@ func (e Engine) Sweep() error {
 		return nil
 	}
 	defer release(lock, e.logger())
-	dirs := []string{e.Store.BinDir}
+	for _, dir := range stagingCandidates(e.Store) {
+		sweepOne(dir, e.logger())
+	}
+	return nil
+}
+
+// LeftoverStaging returns the staging directories Sweep would remove now:
+// those no live run holds and no pending record names. It changes nothing.
+// It holds the state lock while it looks, waiting until ctx is done, so no
+// run is midway through creating one; a state tier with no lock file has
+// had no run to wait for. A wait that ctx ends is TIMEOUT for a deadline.
+func LeftoverStaging(ctx context.Context, store record.Store) ([]string, error) {
+	if _, err := os.Stat(store.LockFile()); err == nil {
+		l, err := filelock.Acquire(ctx, store.LockFile())
+		switch {
+		case err != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded):
+			return nil, codes.Timeout.New("another p3bot run held the state lock "+store.LockFile()+", so its staging could not be told from a leftover",
+				"retry once the other p3bot run has finished").WithCause(err)
+		case err != nil && ctx.Err() != nil:
+			return nil, fmt.Errorf("waiting for the state lock %s: %w", store.LockFile(), err)
+		case err != nil:
+			return nil, fault.CodeUnknown.New("taking the state lock "+store.LockFile()+": "+err.Error(),
+				"check that "+store.LockFile()+" is readable and writable by your user").WithCause(err)
+		}
+		defer func() { _ = l.Release() }()
+	}
+	var out []string
+	for _, dir := range stagingCandidates(store) {
+		held, err := stagingHeld(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			out = append(out, dir)
+		}
+	}
+	return out, nil
+}
+
+// stagingCandidates returns the staging directories in the bin dir and in
+// the directory of every recorded path, except those a pending record names.
+func stagingCandidates(store record.Store) []string {
+	dirs := []string{store.BinDir}
 	var named []string
 	for _, tool := range index.Tools() {
-		r, err := e.Store.Read(tool)
+		r, err := store.Read(tool)
 		if err != nil || r == nil {
 			continue
 		}
@@ -565,19 +614,37 @@ func (e Engine) Sweep() error {
 			named = append(named, filepath.Dir(r.Pending.Staging))
 		}
 	}
+	var out []string
 	for _, d := range dirs {
 		matches, err := filepath.Glob(filepath.Join(d, stagingPrefix+"*"))
 		if err != nil {
 			continue
 		}
 		for _, m := range matches {
-			if slices.Contains(named, m) {
-				continue
+			if !slices.Contains(named, m) {
+				out = append(out, m)
 			}
-			sweepOne(m, e.logger())
 		}
 	}
-	return nil
+	return out
+}
+
+// stagingHeld reports whether a live run holds the staging directory dir.
+// One without a lock file was never locked by a live run.
+func stagingHeld(dir string) (bool, error) {
+	file := filepath.Join(dir, stagingLock)
+	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	l, ok, err := filelock.TryAcquire(file)
+	if err != nil {
+		return false, fault.CodeUnknown.New("checking whether a p3bot run holds "+dir+": "+err.Error(),
+			"check that "+file+" is readable and writable by your user").WithCause(err)
+	}
+	if ok {
+		_ = l.Release()
+	}
+	return !ok, nil
 }
 
 func sweepOne(dir string, log *slog.Logger) {

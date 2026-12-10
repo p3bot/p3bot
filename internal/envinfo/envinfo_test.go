@@ -93,7 +93,7 @@ func TestReadUnknown(t *testing.T) {
 			t.Errorf("warning %+v lacks a message or fix", w)
 		}
 	}
-	if want := []string{codes.GoMissing.String(), codes.HomeUnknown}; !slices.Equal(got, want) {
+	if want := []string{codes.GoMissing.String(), codes.HomeUnknown.String()}; !slices.Equal(got, want) {
 		t.Errorf("warnings = %v, want %v", got, want)
 	}
 }

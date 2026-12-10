@@ -53,10 +53,11 @@ func SameFile(a, b string) bool {
 	return err == nil && os.SameFile(fa, fb)
 }
 
-// OnPath reports whether dir is a directory of pathList, compared as a file.
+// OnPath reports whether dir is a directory of pathList, compared as a file,
+// or by its cleaned path when it does not exist yet.
 func OnPath(dir, pathList string) bool {
 	for _, d := range filepath.SplitList(pathList) {
-		if filepath.IsAbs(d) && SameFile(d, dir) {
+		if filepath.IsAbs(d) && (SameFile(d, dir) || filepath.Clean(d) == filepath.Clean(dir)) {
 			return true
 		}
 	}

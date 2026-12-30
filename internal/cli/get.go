@@ -63,6 +63,7 @@ func (a *app) runGet(ctx context.Context, name string) error {
 			return resolve.Load(ctx, engine.Runner, module, version)
 		},
 		Deps: a.depsEnv(),
+		Dirs: a.sys.xdgEnv(),
 	}
 	d, err := dsc.Describe(ctx, name)
 	if err != nil {
@@ -205,7 +206,7 @@ func newGetResult(d inventory.Detail, goos string) getResult {
 			r.Service.Version = d.Service.Result.Version
 		}
 	}
-	r.Data = append([]string{}, d.Manifest.Data...)
+	r.Data = d.Data
 	return r
 }
 

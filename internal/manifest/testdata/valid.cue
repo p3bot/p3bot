@@ -4,7 +4,10 @@ binaries: {
 	tk: {package: "./cmd/tk", skill: true}
 	tkv: {package: "./cmd/tkv", service: {probe: ["tkv", "status", "--json"], stop: ["tkv", "stop"]}}
 }
-data: ["~/.config/tk", "~/.local/state/tk"]
+data: {
+	xdg: tk: ["config", "state"]
+	paths: ["~/.tk"]
+}
 dependencies: {
 	browser: {
 		description: "A Chromium-family browser"

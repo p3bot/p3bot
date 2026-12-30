@@ -16,7 +16,7 @@ import (
 	"github.com/p3bot/p3bot/internal/record"
 )
 
-const tkServiceCUE = "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: {\n\ttk: {package: \"./cmd/tk\", skill: true}\n\ttkv: {package: \"./cmd/tkv\", service: {probe: [\"tkv\", \"status\"], stop: [\"tkv\", \"stop\"]}}\n}\ndata: [\"~/.local/state/tk\"]\n"
+const tkServiceCUE = "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: {\n\ttk: {package: \"./cmd/tk\", skill: true}\n\ttkv: {package: \"./cmd/tkv\", service: {probe: [\"tkv\", \"status\"], stop: [\"tkv\", \"stop\"]}}\n}\ndata: xdg: tk: [\"state\"]\n"
 
 // toolScript is a fake binary that records each run in "ran" beside it,
 // then runs body. The harness PATH holds no system directories, so it uses
@@ -53,7 +53,7 @@ func TestGetRecordedJSON(t *testing.T) {
 		Package: ptr(tkModule + "/cmd/tk"), GoVersion: ptr("go1.27.3"), GoRequires: ptr(""), Path: ptr(tk), Found: tk,
 		Pending: ptr(""), Siblings: []string{"tkv"}, Manifest: "record", ManifestVersion: ptr("v0.4.0"), Dependencies: []dependency{},
 		Skill: &skillResult{Declared: true, Installed: "yes", Copies: []string{copyDir}}, Service: &serviceResult{},
-		Data: []string{"~/.local/state/tk"},
+		Data: []string{filepath.Join(h.env["XDG_STATE_HOME"], "tk")},
 	}
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("tk =\n%+v\nwant\n%+v", g, want)
@@ -76,7 +76,7 @@ func TestGetText(t *testing.T) {
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
-	for _, line := range []string{"tool: tk", "state: current", "pending:", "siblings: tkv", "manifest: record (v0.4.0)", "dependencies:", "skill: declared; installed: no", "service:", "data: ~/.local/state/tk"} {
+	for _, line := range []string{"tool: tk", "state: current", "pending:", "siblings: tkv", "manifest: record (v0.4.0)", "dependencies:", "skill: declared; installed: no", "service:", "data: " + filepath.Join(h.env["XDG_STATE_HOME"], "tk")} {
 		if !hasLine(r.stdout, line) {
 			t.Errorf("no line %q:\n%s", line, r.stdout)
 		}

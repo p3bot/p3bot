@@ -45,7 +45,7 @@ type Manifest struct {
 	Schema       int                   `json:"schema"`
 	Platforms    []string              `json:"platforms"`
 	Binaries     map[string]Binary     `json:"binaries"`
-	Data         []string              `json:"data,omitempty"`
+	Data         Data                  `json:"data,omitzero"`
 	Dependencies map[string]Dependency `json:"dependencies,omitempty"`
 
 	source []byte
@@ -69,6 +69,26 @@ type Service struct {
 	Probe []string `json:"probe"`
 	Stop  []string `json:"stop"`
 }
+
+// Data is where the module's binaries keep what an uninstall leaves behind.
+type Data struct {
+	// XDG lists tiers of the clikit/xdg directories, keyed by the CLI name
+	// they are resolved for.
+	XDG map[string][]Tier `json:"xdg,omitempty"`
+	// Paths are the locations outside those tiers, absolute or under ~/.
+	Paths []string `json:"paths,omitempty"`
+}
+
+// Tier is one of the directories clikit/xdg resolves for a CLI.
+type Tier string
+
+// The tiers the schema accepts.
+const (
+	ConfigTier Tier = "config"
+	DataTier   Tier = "data"
+	StateTier  Tier = "state"
+	CacheTier  Tier = "cache"
+)
 
 // Dependency is a program or another p3bot tool a binary needs. The schema
 // guarantees exactly one form: a tool dependency sets only Tool, and a

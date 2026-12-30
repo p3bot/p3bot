@@ -35,7 +35,15 @@ binaries!: [Name=string]: {
 	}
 }
 
-data?: [...#UserPath]
+// Where the module's binaries keep what an uninstall leaves behind. p3bot
+// resolves xdg as clikit/xdg does, so a manifest states no platform's
+// defaults and a user's XDG variables are honoured. Its keys are the CLI names
+// the binaries pass to clikit/xdg. paths holds only what lies elsewhere.
+data?: {
+	xdg?: #XDG
+	paths?: [...#UserPath]
+	...
+}
 
 // A dependency is a program found on PATH or another p3bot tool, never both.
 // Each form forbids the other's fields, because unknown fields are allowed.
@@ -47,6 +55,11 @@ dependencies?: [string]: #Program | #Tool
 #Platform: =~"^[a-z0-9]+/[a-z0-9]+$"
 
 #UserPath: =~"^(/|~/)"
+
+// Closed, so a key that is not a single path element is refused by name.
+#XDG: [=~"^[A-Za-z0-9_-][A-Za-z0-9._-]*$"]: [#Tier, ...#Tier]
+
+#Tier: "config" | "data" | "state" | "cache"
 
 #Program: {
 	description!: #Text

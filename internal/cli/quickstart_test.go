@@ -35,7 +35,7 @@ func TestQuickstartJSON(t *testing.T) {
 	if err := json.Unmarshal(data["prompt"], &prompt); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Agents on PATH: claude-code, codex\n", "tk skill install", "p3bot get kagi", "p3bot install start kagi snag webctl hotseat p3bot"} {
+	for _, want := range []string{"Agents on PATH: claude-code, codex\n", "tk skill install", "p3bot get kagi", "p3bot install start kagi snag webctl hotseat kb p3bot"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, prompt)
 		}

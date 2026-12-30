@@ -21,9 +21,11 @@ import (
 
 	"github.com/p3bot/x/clikit/duration"
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/xdg"
 
 	"github.com/p3bot/p3bot/internal/binfo"
 	"github.com/p3bot/p3bot/internal/codes"
+	"github.com/p3bot/p3bot/internal/datadir"
 	"github.com/p3bot/p3bot/internal/index"
 	"github.com/p3bot/p3bot/internal/manifest"
 	"github.com/p3bot/p3bot/internal/pathcheck"
@@ -83,6 +85,8 @@ type Uninstaller struct {
 	// PATH is the environment's PATH, searched for other copies after a
 	// tool is gone.
 	PATH string
+	// Dirs is the environment a tool's data directories resolve in.
+	Dirs xdg.Env
 	// Force bypasses the skill, background process, and p3bot guards. It
 	// never removes a file p3bot cannot vouch for.
 	Force bool
@@ -271,7 +275,7 @@ func (u Uninstaller) one(ctx context.Context, t index.Tool) outcome {
 // installed is what the recorded manifest says about one binary.
 type installed struct {
 	binary manifest.Binary
-	data   []string
+	data   manifest.Data
 	// err is set when the recorded manifest cannot be read, so whether the
 	// binary has a skill or service is unknown.
 	err error
@@ -285,6 +289,18 @@ func readInstalled(r record.Record) installed {
 	return installed{binary: m.Binaries[r.Tool], data: m.Data}
 }
 
+// keptData names the tool's data that is on disk, which every uninstall leaves
+// in place.
+func (u Uninstaller) keptData(o *outcome, d manifest.Data) {
+	paths, err := datadir.Resolve(d, u.Dirs)
+	if err != nil {
+		p := fault.Payload(err)
+		// The record goes with the binary, so a rerun could not name the data.
+		o.warn(p.Code, p.Message, "set HOME to your home directory, then run p3bot get "+o.tool.Name+" to see where it keeps data")
+	}
+	o.tool.KeptData = datadir.Existing(paths)
+}
+
 // notAsked is a check that did not run. forget warns from the manifest then,
 // which is the missing-file path's behaviour when nothing was asked.
 func notAsked() probe.Result { return probe.Result{Answer: probe.Unknown} }
@@ -295,7 +311,8 @@ func notAsked() probe.Result { return probe.Result{Answer: probe.Unknown} }
 // and anything else warns that it may remain when the manifest says it might.
 func (u Uninstaller) forget(ctx context.Context, t index.Tool, r record.Record, svc, skill probe.Result) outcome {
 	in := readInstalled(r)
-	o := outcome{tool: report.Tool{Name: t.Name, Status: report.Absent, Version: r.Installed.Version, Path: r.Path, KeptData: in.data}}
+	o := outcome{tool: report.Tool{Name: t.Name, Status: report.Absent, Version: r.Installed.Version, Path: r.Path}}
+	u.keptData(&o, in.data)
 	if err := u.locked(ctx, t, r, func(exists bool, _ string) error {
 		if exists {
 			return changed(t, r.Path)
@@ -335,7 +352,8 @@ func (u Uninstaller) forget(ctx context.Context, t index.Tool, r record.Record, 
 // and its record.
 func (u Uninstaller) remove(ctx context.Context, t index.Tool, r record.Record) outcome {
 	in := readInstalled(r)
-	o := outcome{tool: report.Tool{Name: t.Name, Status: report.Removed, Version: r.Installed.Version, Path: r.Path, KeptData: in.data}}
+	o := outcome{tool: report.Tool{Name: t.Name, Status: report.Removed, Version: r.Installed.Version, Path: r.Path}}
+	u.keptData(&o, in.data)
 	refuse := func(err error) outcome {
 		return outcome{tool: report.Tool{Name: t.Name, Status: report.Failed, Version: r.Installed.Version, Path: r.Path, Err: err}}
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/xdg"
 
 	"github.com/p3bot/p3bot/internal/codes"
 	"github.com/p3bot/p3bot/internal/deps"
@@ -23,7 +24,7 @@ import (
 const snagCUE = `schema: 1
 platforms: ["linux/amd64"]
 binaries: snag: {package: "."}
-data: ["~/.config/snag"]
+data: xdg: snag: ["config"]
 dependencies: {
 	browser: {
 		description: "A Chromium-family browser"
@@ -58,6 +59,7 @@ func (f *fixture) describer(resolveFn func(ctx context.Context, module, version 
 		Probe:   probe.Runner{},
 		Resolve: resolveFn,
 		Deps:    deps.Env{PATH: f.store.BinDir, GOOS: "linux", Owned: f.store.Owns},
+		Dirs:    xdg.Env{HomeDir: func() (string, error) { return "/home/u", nil }, GOOS: "linux"},
 	}
 }
 
@@ -102,8 +104,8 @@ func TestDescribeRecorded(t *testing.T) {
 	if d.Service.Declared || d.Service.Asked {
 		t.Errorf("tk declares no service: %+v", d.Service)
 	}
-	if !slices.Equal(d.Manifest.Data, []string{"~/.local/state/tk"}) {
-		t.Errorf("data = %v", d.Manifest.Data)
+	if !slices.Equal(d.Data, []string{"/home/u/.local/state/tk"}) {
+		t.Errorf("data = %v", d.Data)
 	}
 	if len(d.Warnings) != 0 {
 		t.Errorf("warnings = %+v", d.Warnings)

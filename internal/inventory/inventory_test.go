@@ -23,7 +23,7 @@ import (
 const (
 	tkModule   = "github.com/p3bot/tk"
 	kagiModule = "github.com/p3bot/kagi"
-	tkCUE      = "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: {\n\ttk: {package: \"./cmd/tk\", skill: true}\n\ttkv: {package: \"./cmd/tkv\", service: {probe: [\"tkv\", \"status\"], stop: [\"tkv\", \"stop\"]}}\n}\ndata: [\"~/.local/state/tk\"]\n"
+	tkCUE      = "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: {\n\ttk: {package: \"./cmd/tk\", skill: true}\n\ttkv: {package: \"./cmd/tkv\", service: {probe: [\"tkv\", \"status\"], stop: [\"tkv\", \"stop\"]}}\n}\ndata: xdg: tk: [\"state\"]\n"
 )
 
 // fixture is a state tier and bin dir, and the latest versions a lookup

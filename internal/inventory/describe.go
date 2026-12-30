@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/xdg"
 
 	"github.com/p3bot/p3bot/internal/codes"
+	"github.com/p3bot/p3bot/internal/datadir"
 	"github.com/p3bot/p3bot/internal/deps"
 	"github.com/p3bot/p3bot/internal/index"
 	"github.com/p3bot/p3bot/internal/manifest"
@@ -52,6 +54,9 @@ type Detail struct {
 	// Package is the main package's import path, empty when unknown.
 	Package      string
 	Dependencies []deps.Status
+	// Data is where the tool keeps its data here, whether or not it exists
+	// yet. Nil when that cannot be told.
+	Data []string
 	// Skill and Service are nil when the manifest is unknown.
 	Skill   *Check
 	Service *Check
@@ -79,6 +84,8 @@ type Describer struct {
 	Resolve func(ctx context.Context, module, version string) (resolve.Module, error)
 	// Deps is what dependency detection reads.
 	Deps deps.Env
+	// Dirs is the environment the tool's data directories resolve in.
+	Dirs xdg.Env
 }
 
 // Describe reports the tool called name. Only an unknown name is an error:
@@ -116,6 +123,11 @@ func (dsc Describer) Describe(ctx context.Context, name string) (Detail, error) 
 	d.Dependencies = deps.Check(*d.Manifest, dsc.Deps)
 	if err := deps.HomeUnknown(d.Dependencies, dsc.Deps); err != nil {
 		d.Warnings = append(d.Warnings, fault.Payload(err).Warning())
+	}
+	if paths, err := datadir.Resolve(d.Manifest.Data, dsc.Dirs); err != nil {
+		d.Warnings = append(d.Warnings, fault.Payload(err).Warning())
+	} else {
+		d.Data = paths
 	}
 	bin, declared := d.Manifest.Binaries[t.Name]
 	if !declared {

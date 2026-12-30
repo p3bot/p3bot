@@ -34,7 +34,7 @@ binaries: {
 	tk: {package: "./cmd/tk", skill: true}
 	tkv: {package: "./cmd/tkv", service: {probe: ["tkv", "status"], stop: ["tkv", "stop"]}}
 }
-data: ["DATA/tk"]
+data: paths: ["DATA/tk", "DATA/never-created"]
 `
 	kagiManifest   = "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: kagi: {package: \".\"}\n"
 	webctlManifest = `schema: 1
@@ -833,5 +833,44 @@ func TestRemoveFails(t *testing.T) {
 	}
 	if h.tool(r, "kagi").Status != report.Failed || !exists(kagi) || !h.recorded("kagi") {
 		t.Errorf("kagi = %+v, file kept %v, recorded %v", h.tool(r, "kagi"), exists(kagi), h.recorded("kagi"))
+	}
+}
+
+// With no home directory, uninstall still names the data it can resolve. Its
+// fix is not a rerun, which would find no record to name the rest from.
+func TestKeptDataHomeUnknown(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []bool{false, true} {
+		h := newHarness(t)
+		path := h.install("kagi", script(noSkill, stopped))
+		tool, _ := index.Lookup("kagi")
+		rec, err := h.store.Read(tool)
+		if err != nil || rec == nil {
+			t.Fatalf("Read = %v, %v", rec, err)
+		}
+		known := filepath.Join(h.data, "tk")
+		rec.Installed.Manifest += "data: paths: [\"~/.kagi\", \"" + known + "\"]\n"
+		if err := h.store.Write(*rec); err != nil {
+			t.Fatal(err)
+		}
+		if gone {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := h.run("kagi")
+		if err != nil {
+			t.Fatalf("gone %v: %v", gone, err)
+		}
+		if got := h.tool(r, "kagi").KeptData; !slices.Equal(got, []string{known}) {
+			t.Errorf("gone %v: kept data = %q, want %q", gone, got, known)
+		}
+		i := slices.IndexFunc(r.Warnings, func(w fault.WarningPayload) bool { return w.Code == codes.HomeUnknown.String() })
+		if i < 0 {
+			t.Fatalf("gone %v: warnings = %+v, want HOME_UNKNOWN", gone, r.Warnings)
+		}
+		if w := r.Warnings[i]; w.Message == "" || !strings.Contains(w.Fix, "p3bot get kagi") || strings.Contains(w.Fix, "rerun") {
+			t.Errorf("gone %v: warning = %+v", gone, w)
+		}
 	}
 }

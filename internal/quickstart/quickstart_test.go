@@ -168,10 +168,10 @@ func TestPromptInstalled(t *testing.T) {
 		"  snag skill install",
 		"snag needs browser (A Chromium-family browser)",
 		"Fix: install chromium with your package manager",
-		"Not installed: start, kagi, webctl, hotseat, p3bot\n",
+		"Not installed: start, kagi, webctl, hotseat, kb, p3bot\n",
 		"  p3bot get start    #",
 		"  p3bot get p3bot    #",
-		"  p3bot install start kagi webctl hotseat p3bot    #",
+		"  p3bot install start kagi webctl hotseat kb p3bot    #",
 		"p3bot install --all",
 	)
 	// The manifest declares no skill for tkv, and the profile is found

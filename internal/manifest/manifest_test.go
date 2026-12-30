@@ -85,7 +85,7 @@ func TestParseFullExample(t *testing.T) {
 			"tk":  {Package: "./cmd/tk", Skill: true},
 			"tkv": {Package: "./cmd/tkv", Service: &Service{Probe: []string{"tkv", "status", "--json"}, Stop: []string{"tkv", "stop"}}},
 		},
-		Data: []string{"~/.config/tk", "~/.local/state/tk"},
+		Data: Data{XDG: map[string][]Tier{"tk": {ConfigTier, StateTier}}, Paths: []string{"~/.tk"}},
 		Dependencies: map[string]Dependency{
 			"browser": {
 				Description: "A Chromium-family browser",
@@ -198,8 +198,12 @@ func TestParseInvalid(t *testing.T) {
 		{"service probe names another binary", minimal + `binaries: snag: service: {probe: ["tk", "status"], stop: ["snag", "stop"]}`, "binaries.snag.service.probe.0"},
 		{"service stop empty", minimal + `binaries: snag: service: {probe: ["snag"], stop: []}`, "binaries.snag.service.stop"},
 		{"service stop missing", minimal + `binaries: snag: service: probe: ["snag"]`, "binaries.snag.service.stop"},
-		{"data relative", minimal + `data: [".config/snag"]`, "data.0"},
-		{"data tilde user", minimal + `data: ["~grant/snag"]`, "data.0"},
+		{"data as a list", minimal + `data: ["~/.config/snag"]`, "data"},
+		{"data path relative", minimal + `data: paths: [".config/snag"]`, "data.paths.0"},
+		{"data path tilde user", minimal + `data: paths: ["~grant/snag"]`, "data.paths.0"},
+		{"data unknown tier", minimal + `data: xdg: snag: ["runtime"]`, "data.xdg.snag.0"},
+		{"data no tiers", minimal + `data: xdg: snag: []`, "data.xdg.snag"},
+		{"data name is a path", minimal + `data: xdg: "../snag": ["config"]`, "data.xdg"},
 		{"program and tool", minimal + `dependencies: b: {description: "d", tool: "webctl", any_of: ["chrome"]}`, "dependencies.b"},
 		{"tool with obtain", minimal + `dependencies: b: {description: "d", tool: "webctl", obtain: {linux: "l", darwin: "d"}}`, "dependencies.b"},
 		{"tool with paths", minimal + `dependencies: b: {description: "d", tool: "webctl", paths: linux: ["/usr/bin/x"]}`, "dependencies.b"},
@@ -209,7 +213,7 @@ func TestParseInvalid(t *testing.T) {
 		{"program any_of empty", minimal + `dependencies: b: {description: "d", any_of: [], obtain: {linux: "l", darwin: "d"}}`, "dependencies.b"},
 		{"program relative path", minimal + `dependencies: b: ` + program + "\n" + `dependencies: b: paths: linux: ["bin/chrome"]`, "dependencies.b"},
 		{"dependency without description", minimal + `dependencies: b: {tool: "webctl"}`, "dependencies.b"},
-		{"non-concrete value", minimal + `data: [string]`, "data.0"},
+		{"non-concrete value", minimal + `data: paths: [string]`, "data.paths.0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

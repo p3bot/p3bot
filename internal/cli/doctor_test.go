@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/p3bot/p3bot/internal/codes"
 	"github.com/p3bot/p3bot/internal/gotool/gotooltest"
+	"github.com/p3bot/p3bot/internal/index"
 	"github.com/p3bot/p3bot/internal/record"
 )
 
@@ -135,7 +137,7 @@ func TestSummaryOffline(t *testing.T) {
 	h.setPath(h.bin, agents)
 
 	r := h.run()
-	want := "p3bot " + testVersion + "\nTools: 2 of 8 installed\nProblems: 1 (p3bot doctor)\nAgents: claude-code, codex\n"
+	want := "p3bot " + testVersion + fmt.Sprintf("\nTools: 2 of %d installed\n", len(index.Tools())) + "Problems: 1 (p3bot doctor)\nAgents: claude-code, codex\n"
 	if r.exit != 0 || r.stdout != want {
 		t.Errorf("exit %d stdout:\n%s\nwant:\n%s\nstderr: %s", r.exit, r.stdout, want, r.stderr)
 	}
@@ -153,7 +155,7 @@ func TestSummaryOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := 1
-	if wantRes := (summaryResult{Version: testVersion, Installed: 2, Managed: 8, Problems: &one, Agents: []string{"claude-code", "codex"}}); !reflect.DeepEqual(got, wantRes) {
+	if wantRes := (summaryResult{Version: testVersion, Installed: 2, Managed: len(index.Tools()), Problems: &one, Agents: []string{"claude-code", "codex"}}); !reflect.DeepEqual(got, wantRes) {
 		t.Errorf("summary %+v, want %+v", got, wantRes)
 	}
 }

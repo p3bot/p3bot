@@ -50,13 +50,9 @@ INVALID_ARGUMENT.`,
 	return cmd
 }
 
-const skillAgentsHelp = `With no agents named, the targets are the installed agents that have a
-skills concept, each at its primary skills root. A named agent resolves
-whether it is installed or not, at its own skills root, else the shared
-agents root. An unknown agent is AGENT_UNKNOWN, an agent with no skills
-concept NO_SKILLS_CONCEPT, and no installed agent with one NO_AGENTS, each
-with the valid agents listed. A skills root that cannot be written is
-NO_SKILLS_ROOT.
+const skillAgentsHelp = `A named agent need not be installed. An unknown agent is AGENT_UNKNOWN,
+with the valid agents listed, and an agent with no skills concept is
+NO_SKILLS_CONCEPT.
 
 --local acts on the project-local skills roots under the working directory
 instead of the global ones under the home directory.`
@@ -69,6 +65,11 @@ func (a *app) newSkillInstallCmd() *cobra.Command {
 		Long: `Write p3bot's SKILL.md to <root>/p3bot/SKILL.md in each target agent's
 skills root, and print each written path. A root shared by several agents is
 written once.
+
+With no agents named, the targets are the installed agents that have a
+skills concept, each at its primary skills root, and NO_AGENTS when there
+are none. A named agent's target is its own skills root, else the shared
+agents root. A skills root that cannot be written is NO_SKILLS_ROOT.
 
 ` + skillAgentsHelp + `
 
@@ -106,7 +107,10 @@ func (a *app) newSkillListCmd() *cobra.Command {
 		Short: "List installed copies of p3bot's agent skill",
 		Long: `Print each installed copy of p3bot's skill as <path>\t<agents>: the path of
 its SKILL.md, then the installed agents whose skills roots include it,
-comma-separated. A copy p3bot does not own is not listed.
+comma-separated. The skills roots of every known agent are searched, and
+the agents are empty when none found on this machine claims the copy. A
+copy p3bot does not own is not listed. A root that cannot be read is an
+error, printed after the copies that were found.
 
 With nothing installed, list prints nothing on stdout, a note on stderr,
 and exits 0. --local lists the project-local skills roots under the working
@@ -121,17 +125,17 @@ directory instead of the global ones.`,
 				return err
 			}
 			copies, err := s.List(a.agentEnv(), location(local))
-			if err != nil {
-				return err
-			}
 			out := make([]string, len(copies))
 			for i, c := range copies {
 				out[i] = c.Path + "\t" + strings.Join(c.Agents, ",")
 			}
-			if len(out) == 0 {
+			if len(out) == 0 && err == nil {
 				a.hint("p3bot's skill is not installed at the " + location(local).String() + " skills roots: p3bot skill install" + localFlag(local))
 			}
-			return a.data(lines(out))
+			if werr := a.data(lines(out)); err == nil {
+				err = werr
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&local, "local", false, "List the project-local skills roots under the working directory")
@@ -146,6 +150,9 @@ func (a *app) newSkillUninstallCmd() *cobra.Command {
 		Long: `Remove the copies of p3bot's skill that p3bot owns from every skills root of
 the target agents, and print one line per root: removed or absent and the
 directory, or kept, the directory, and why.
+
+With no agents named, every copy p3bot owns is removed, whether or not its
+agent is installed.
 
 ` + skillAgentsHelp + `
 

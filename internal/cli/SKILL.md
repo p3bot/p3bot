@@ -2,7 +2,7 @@
 name: p3bot
 description: >-
   Installing and maintaining the p3bot command-line tools (start, tk, tkv,
-  kagi, snag, webctl, hotseat) with the p3bot CLI. Use when setting up a
+  kagi, snag, webctl, hotseat, kb) with the p3bot CLI. Use when setting up a
   machine or an agent, installing, updating, or uninstalling a p3bot tool,
   checking what is installed or outdated, or when a p3bot tool is missing,
   broken, not found, or shadowed on PATH — even if they only say "install

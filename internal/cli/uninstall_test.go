@@ -56,14 +56,19 @@ const selfManifest = "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: p3bot: 
 func TestUninstallJSON(t *testing.T) {
 	t.Parallel()
 	h := newInstallHarness(t)
-	tk := h.recordTool("tk", strings.Replace(tkManifest, "binaries:", "data: [\"~/.local/share/tk\"]\nbinaries:", 1), quietTool)
+	tk := h.recordTool("tk", strings.Replace(tkManifest, "binaries:", "data: xdg: tk: [\"config\", \"data\"]\nbinaries:", 1), quietTool)
+	// Only the data tier was ever used.
+	data := filepath.Join(h.env["XDG_DATA_HOME"], "tk")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	r := h.run("uninstall", "tk", "kagi", "--json")
 	env := decodeOne(t, r.stdout)
 	if r.exit != 0 || env.Status != "ok" || r.stderr != "" {
 		t.Fatalf("exit %d: %s%s", r.exit, r.stdout, r.stderr)
 	}
 	want := []wireTool{
-		{Tool: "tk", Status: "removed", Version: "v0.4.0", Path: tk, KeptData: []string{"~/.local/share/tk"}},
+		{Tool: "tk", Status: "removed", Version: "v0.4.0", Path: tk, KeptData: []string{data}},
 		{Tool: "kagi", Status: "absent", Path: filepath.Join(h.bin, "kagi")},
 	}
 	if got := tools(t, env); !reflect.DeepEqual(got, want) {
@@ -85,12 +90,15 @@ func TestUninstallText(t *testing.T) {
 	t.Parallel()
 	h := newInstallHarness(t)
 	h.env["HOME"] = h.root
-	h.recordTool("kagi", "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: kagi: {package: \".\"}\ndata: [\"~/.config/kagi\"]\n", quietTool)
+	h.recordTool("kagi", "schema: 1\nplatforms: [\"linux/amd64\"]\nbinaries: kagi: {package: \".\"}\ndata: paths: [\"~/.kagi\"]\n", quietTool)
+	if err := os.MkdirAll(filepath.Join(h.root, ".kagi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	r := h.run("remove", "kagi")
 	if r.exit != 0 {
 		t.Fatalf("exit %d: %s", r.exit, r.stderr)
 	}
-	if want := "removed  kagi  v0.4.0  ~/bin/kagi\n  Data kept: ~/.config/kagi\n"; r.stdout != want {
+	if want := "removed  kagi  v0.4.0  ~/bin/kagi\n  Data kept: ~/.kagi\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
 }

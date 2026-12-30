@@ -25,6 +25,7 @@ var tools = []Tool{
 	{"snag", "github.com/p3bot/snag"},
 	{"webctl", "github.com/p3bot/webctl"},
 	{"hotseat", "github.com/p3bot/hotseat"},
+	{"kb", "github.com/p3bot/kb"},
 	{"p3bot", "github.com/p3bot/p3bot"},
 }
 

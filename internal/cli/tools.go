@@ -66,7 +66,11 @@ func (r toolsResult) RenderText(w io.Writer) error {
 		line := fmt.Sprintf("%-*s  %-*s  %-*s  %s", width[0], c[0], width[1], c[1], width[2], c[2], c[3])
 		b.WriteString(strings.TrimRight(line, " ") + "\n")
 		if len(t.KeptData) > 0 {
-			fmt.Fprintf(&b, "  Data kept: %s\n", strings.Join(t.KeptData, ", "))
+			kept := make([]string, len(t.KeptData))
+			for i, p := range t.KeptData {
+				kept[i] = r.display(p)
+			}
+			fmt.Fprintf(&b, "  Data kept: %s\n", strings.Join(kept, ", "))
 		}
 		if t.Error == nil {
 			continue

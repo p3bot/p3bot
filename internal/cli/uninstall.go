@@ -35,8 +35,8 @@ never stops a process.
 
 --all removes every recorded tool except p3bot, which is kept. Uninstall
 p3bot last: while other tools are recorded, uninstalling p3bot is CONFLICT.
-Uninstalling tk leaves tkv. Tool data is always kept, and its paths are
-named in the result.`,
+Uninstalling tk leaves tkv. Tool data is always kept, and the paths that
+exist are named in the result.`,
 		Example: `  p3bot uninstall kagi
   p3bot uninstall tk tkv --json
   p3bot uninstall --all && p3bot uninstall p3bot
@@ -63,6 +63,7 @@ func (a *app) runUninstall(ctx context.Context, args []string, all, force bool) 
 		Engine: a.engine(),
 		Probe:  probe.Runner{Env: a.sys.environ(), Log: a.log},
 		PATH:   a.sys.getenv("PATH"),
+		Dirs:   a.sys.xdgEnv(),
 		Force:  force,
 		Log:    a.log,
 	}

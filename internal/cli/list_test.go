@@ -65,8 +65,8 @@ func TestListText(t *testing.T) {
 	if strings.Join(strings.Fields(lines[0]), " ") != "TOOL INSTALLED LATEST STATE" {
 		t.Errorf("header = %q", lines[0])
 	}
-	if len(lines) != 9 {
-		t.Errorf("%d lines, want a header and eight rows:\n%s", len(lines), r.stdout)
+	if len(lines) != len(index.Tools())+1 {
+		t.Errorf("%d lines, want a header and %d rows:\n%s", len(lines), len(index.Tools()), r.stdout)
 	}
 	if !slices.Contains(lines, "kagi     v1.0.0     v1.1.0  outdated") {
 		t.Errorf("no aligned kagi row:\n%s", r.stdout)
@@ -92,7 +92,7 @@ func TestListFields(t *testing.T) {
 	r = h.run("list", "--fields", "tool", "--json")
 	env := decodeOne(t, r.stdout)
 	var rows []map[string]any
-	if err := json.Unmarshal(env.Data, &rows); err != nil || len(rows) != 8 {
+	if err := json.Unmarshal(env.Data, &rows); err != nil || len(rows) != len(index.Tools()) {
 		t.Fatalf("rows = %v, %v", rows, err)
 	}
 	if !reflect.DeepEqual(rows[0], map[string]any{"tool": "start"}) {

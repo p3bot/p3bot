@@ -62,8 +62,8 @@ type Tool struct {
 	Path    string
 	Err     error
 	Next    []Next
-	// KeptData are the tool's data paths, from its manifest, that an
-	// uninstall left in place.
+	// KeptData are the absolute paths of the tool's data that are on disk and
+	// that an uninstall left in place.
 	KeptData []string
 }
 

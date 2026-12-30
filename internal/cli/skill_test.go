@@ -122,6 +122,42 @@ func TestSkillLifecycle(t *testing.T) {
 	}
 }
 
+// A copy whose agent is not found here is still listed and removed, and one
+// unreadable root hides no other copy.
+func TestSkillCopyWithoutInstalledAgent(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory modes")
+	}
+	env := skillEnv(t)
+	dir := filepath.Join(env["HOME"], ".kiro", "skills", "p3bot")
+	path := filepath.Join(dir, "SKILL.md")
+	if r := runWith(t, env, nil, "skill", "install", "kiro"); r.exit != 0 || r.stdout != path+"\n" {
+		t.Fatalf("install: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
+	}
+	if r := runWith(t, env, nil, "skill", "list"); r.exit != 0 || r.stdout != path+"\t\n" {
+		t.Errorf("list: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
+	}
+
+	blocked := filepath.Join(env["HOME"], ".codex")
+	if err := os.Mkdir(blocked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
+	r := runWith(t, env, nil, "skill", "list")
+	if r.exit != 1 || r.stdout != path+"\t\n" || !strings.Contains(r.stderr, blocked) || strings.Contains(r.stderr, "is not installed at") {
+		t.Errorf("list past an unreadable root: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
+	}
+	if err := os.Chmod(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "absent\t" + filepath.Join(env["HOME"], ".claude", "skills", "p3bot") + "\nremoved\t" + dir + "\n"
+	if r := runWith(t, env, nil, "skill", "uninstall"); r.exit != 0 || r.stdout != want {
+		t.Errorf("uninstall: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
+	}
+}
+
 func TestSkillErrors(t *testing.T) {
 	t.Parallel()
 	env := skillEnv(t)

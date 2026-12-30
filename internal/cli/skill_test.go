@@ -145,7 +145,7 @@ func TestSkillCopyWithoutInstalledAgent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
 	r := runWith(t, env, nil, "skill", "list")
-	if r.exit != 1 || r.stdout != path+"\t\n" || !strings.Contains(r.stderr, blocked) || strings.Contains(r.stderr, "is not installed at") {
+	if r.exit != fault.ExitPermission || r.stdout != path+"\t\n" || !strings.Contains(r.stderr, blocked) || !strings.Contains(r.stderr, "Code: PERMISSION_DENIED") || strings.Contains(r.stderr, "is not installed at") {
 		t.Errorf("list past an unreadable root: exit %d stdout %q stderr %q", r.exit, r.stdout, r.stderr)
 	}
 	if err := os.Chmod(blocked, 0o755); err != nil {

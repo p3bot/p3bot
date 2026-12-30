@@ -69,13 +69,15 @@ written once.
 With no agents named, the targets are the installed agents that have a
 skills concept, each at its primary skills root, and NO_AGENTS when there
 are none. A named agent's target is its own skills root, else the shared
-agents root. A skills root that cannot be written is NO_SKILLS_ROOT.
+agents root. A skills root that cannot be read or written is
+NO_SKILLS_ROOT.
 
 ` + skillAgentsHelp + `
 
 A copy p3bot owns, one whose frontmatter name is p3bot, is replaced. Any
 other file at that path is a foreign copy: install fails with CONFLICT
-naming it and writes nothing to any root.`,
+naming it and writes nothing to any root. So does a SKILL.md your user may
+not read, with PERMISSION_DENIED.`,
 		Example: `  p3bot skill install
   p3bot skill install claude-code codex
   p3bot skill install --local`,
@@ -110,7 +112,8 @@ its SKILL.md, then the installed agents whose skills roots include it,
 comma-separated. The skills roots of every known agent are searched, and
 the agents are empty when none found on this machine claims the copy. A
 copy p3bot does not own is not listed. A root that cannot be read is an
-error, printed after the copies that were found.
+error, printed after the copies that were found: PERMISSION_DENIED when
+your user has no access to it.
 
 With nothing installed, list prints nothing on stdout, a note on stderr,
 and exits 0. --local lists the project-local skills roots under the working
@@ -159,7 +162,8 @@ agent is installed.
 A directory is removed only when it holds SKILL.md alone and that file's
 frontmatter name is p3bot. With agents named, a root that another installed
 agent also uses is kept, naming that agent. An absent copy exits 0, so
-uninstall is safe to retry.`,
+uninstall is safe to retry. A root your user has no access to is
+PERMISSION_DENIED, printed after the other roots' lines.`,
 		Example: `  p3bot skill uninstall
   p3bot skill uninstall claude-code
   p3bot skill uninstall --local`,

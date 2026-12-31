@@ -572,3 +572,33 @@ func TestLostStdoutFailsRun(t *testing.T) {
 		}
 	}
 }
+
+// The whole command list is compared, so a command outside the sections or
+// out of order fails.
+func TestHelpSections(t *testing.T) {
+	t.Parallel()
+	help := runCLI(t, "--help").stdout
+	_, rest, ok := strings.Cut(help, "\nManage tools:\n")
+	list, _, closed := strings.Cut(rest, "\nFlags:\n")
+	if !ok || !closed {
+		t.Fatalf("help has no command sections before its flags:\n%s", help)
+	}
+	var got []string
+	for line := range strings.Lines("Manage tools:\n" + list) {
+		line = strings.TrimRight(line, "\n")
+		if name, indented := strings.CutPrefix(line, "  "); indented {
+			line, _, _ = strings.Cut(name, " ")
+		}
+		if line != "" {
+			got = append(got, line)
+		}
+	}
+	want := []string{
+		"Manage tools:", "install", "update", "uninstall",
+		"Inspect:", "list", "get", "doctor", "env",
+		"Setup and help:", "quickstart", "skill", "completion", "help",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("help lists %q, want %q", got, want)
+	}
+}

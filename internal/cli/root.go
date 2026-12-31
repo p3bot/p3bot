@@ -27,15 +27,7 @@ AI agents: run p3bot skill for p3bot's agent contract, and p3bot quickstart
 for what to do next on this machine.
 
 Results go to stdout; warnings, hints, progress, and debug output go to
-stderr. With --json, stdout carries one envelope:
-  {"status":"ok","data":...,"warnings":[
-    {"code","message","fix","retry_after","details"}]}
-  {"status":"error","error":{"code","message","fix","transient",
-    "valid_values","retry_after","details"},"data":...,"warnings":[...]}
-Optional fields are left out when empty: valid_values, retry_after, details,
-and a warning's fix. An error carries data and warnings when a command that
-acts on several tools failed for some of them: data then holds every tool's
-result, each failed one with its own error.
+stderr. With --json, stdout carries one envelope, which p3bot skill describes.
 
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 permission, 5 conflict,
 75 retry may help, 78 configuration, 130 interrupted (SIGINT),
@@ -46,10 +38,20 @@ Environment: P3BOT_DEBUG=1 turns on --debug and P3BOT_NO_INPUT=1 turns on
 configuration error.
 
 Configuration: P3BOT_BIN_DIR sets the install directory (default ~/.local/bin)
-ahead of bin_dir in config.cue. config.cue lives in ~/.config/p3bot on Linux
-and ~/Library/Application Support/p3bot/config on macOS, or
-$XDG_CONFIG_HOME/p3bot when that is set. It accepts bin_dir (absolute or ~/
-path) and version_cache_ttl (such as 1h).`
+ahead of bin_dir in config.cue, which also accepts version_cache_ttl (such as
+1h). config.cue lives in ~/.config/p3bot on Linux and
+~/Library/Application Support/p3bot/config on macOS; p3bot env shows the
+directories in use.`
+
+const rootExample = `  p3bot quickstart
+  p3bot install tk snag
+  p3bot update`
+
+// Help lists commands in the order they are added. Cobra's switch is for the
+// whole process, so setting it for each tree would be a race.
+func init() {
+	cobra.EnableCommandSorting = false
+}
 
 // skipConfig marks a command that must work with a broken configuration.
 // It applies to that command alone, not its subcommands.
@@ -146,6 +148,7 @@ func (a *app) newRoot() *cobra.Command {
 		Use:               config.Name,
 		Short:             "Manage the p3bot tools",
 		Long:              rootLong,
+		Example:           rootExample,
 		Version:           a.sys.version.Version,
 		SilenceUsage:      true,
 		SilenceErrors:     true,
@@ -182,8 +185,22 @@ func (a *app) newRoot() *cobra.Command {
 	// execute renders --version through the run's Output once Cobra returns.
 	root.SetVersionTemplate(`{{""}}`)
 
-	root.AddCommand(a.newCompletionCmd(), a.newDoctorCmd(), a.newEnvCmd(), a.newGetCmd(), a.newInstallCmd(), a.newListCmd(), a.newQuickstartCmd(), a.newSkillCmd(), a.newUninstallCmd(), a.newUpdateCmd())
+	const setupSection = "Setup and help:"
+	addSection(root, "Manage tools:", a.newInstallCmd(), a.newUpdateCmd(), a.newUninstallCmd())
+	addSection(root, "Inspect:", a.newListCmd(), a.newGetCmd(), a.newDoctorCmd(), a.newEnvCmd())
+	addSection(root, setupSection, a.newQuickstartCmd(), a.newSkillCmd(), a.newCompletionCmd())
+	root.SetHelpCommandGroupID(setupSection)
 	return root
+}
+
+// addSection adds cmds to root under a heading of its help. Sections, and the
+// commands in each, are listed in the order they are added.
+func addSection(root *cobra.Command, title string, cmds ...*cobra.Command) {
+	root.AddGroup(&cobra.Group{ID: title, Title: title})
+	for _, cmd := range cmds {
+		cmd.GroupID = title
+	}
+	root.AddCommand(cmds...)
 }
 
 // setup detects the modes and resolves configuration before any command

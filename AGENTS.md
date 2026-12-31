@@ -68,6 +68,7 @@ Layout:
 
 | Path | Holds |
 | --- | --- |
+| `p3bot.cue` | p3bot's own manifest, which `p3bot install p3bot` reads from the published version. `TestOwnManifest` validates it |
 | `cmd/p3bot/main.go` | Entry point, the three-line `main` from the x README: `interrupt.Run(cli.Execute)`, then `output.New(os.Stdout, os.Stderr, mode.Modes{}).Err`, then `os.Exit(fault.ExitCode(err))` |
 | `internal/cli` | Cobra tree, global flags, mode detection, and the error boundary. One app, tree, and `output.Output` per run, no package-level flag state. Embeds p3bot's agent skill, `SKILL.md`, which must change with the commands it lists |
 | `internal/codes` | p3bot's domain error codes, each declared once with its exit code. Imports only clikit |

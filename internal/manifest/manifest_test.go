@@ -283,6 +283,24 @@ func TestLoad(t *testing.T) {
 	})
 }
 
+func TestOwnManifest(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "..")
+	m, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"}; !reflect.DeepEqual(m.Platforms, want) {
+		t.Errorf("platforms = %v, want %v", m.Platforms, want)
+	}
+	if want := map[string]Binary{"p3bot": {Package: "./cmd/p3bot", Skill: true}}; !reflect.DeepEqual(m.Binaries, want) {
+		t.Errorf("binaries = %+v, want %+v", m.Binaries, want)
+	}
+	if _, err := os.Stat(filepath.Join(root, m.Binaries["p3bot"].Package, "main.go")); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestSchemaAppliesStandalone evaluates the schema and a sample as
 // "cue vet schema.cue p3bot.cue" does: two package-less files merged into one
 // instance. A constraint held only in a definition would let the
